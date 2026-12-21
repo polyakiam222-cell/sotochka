@@ -1,0 +1,8 @@
+{
+  "static_path": "./frontend",
+  "app_id": 0,
+  "endpoints": {
+    "mobile": "",
+    "web": ""
+  }
+}

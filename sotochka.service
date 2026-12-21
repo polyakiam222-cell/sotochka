@@ -1,0 +1,25 @@
+[Unit]
+Description=Sotochka taxi API (Node.js)
+After=network.target
+
+[Service]
+Type=simple
+User=sotochka
+Group=sotochka
+WorkingDirectory=/opt/sotochka/backend
+ExecStart=/usr/bin/node /opt/sotochka/backend/server.js
+Restart=always
+RestartSec=3
+Environment=NODE_ENV=production
+# Для реальных платежей: ключи магазина ЮKassa (https://yookassa.ru)
+#Environment=YOOKASSA_SHOP_ID=
+#Environment=YOOKASSA_SECRET=
+StandardOutput=journal
+StandardError=journal
+
+# защита процесса
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

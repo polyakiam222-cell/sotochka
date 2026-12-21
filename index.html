@@ -1,0 +1,1418 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Соточка — такси</title>
+<meta name="theme-color" content="#ff7a00">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script src="https://unpkg.com/@vkontakte/vk-bridge/dist/vk-bridge.js"></script>
+<script src="config.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+  :root { --accent:#ff7a00; --bg:#f2f3f5; --card:#fff; --text:#1c1d21; --muted:#818c99; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:-apple-system,'Segoe UI',Roboto,sans-serif; }
+  body { background:var(--bg); color:var(--text); max-width:480px; margin:0 auto; min-height:100vh; display:flex; flex-direction:column; }
+  header { background:var(--accent); color:#fff; padding:14px 16px; font-weight:700; font-size:20px; letter-spacing:.3px; }
+  header span { opacity:.8; font-weight:400; font-size:13px; display:block; }
+  main { flex:1; padding:12px; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--card); border-radius:14px; padding:14px; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+  .row { display:flex; align-items:center; gap:10px; }
+  .dot { width:10px; height:10px; border-radius:50%; flex-shrink:0; }
+  .dot.from { border:2px solid var(--accent); }
+  .dot.to { background:var(--accent); }
+  .addr-wrap { position:relative; flex:1; }
+  input { width:100%; border:none; outline:none; font-size:16px; background:transparent; padding:6px 0; }
+  .divider { height:1px; background:#eee; margin:2px 0; }
+  .suggest { position:absolute; left:-14px; right:-14px; top:calc(100% + 4px); background:#fff; border-radius:12px; box-shadow:0 8px 24px rgba(0,0,0,.15); z-index:10; overflow:hidden; }
+  .suggest .item { padding:10px 14px; cursor:pointer; border-bottom:1px solid #f2f3f5; }
+  .suggest .item:last-child { border-bottom:none; }
+  .suggest .item:hover { background:#fff4ec; }
+  .suggest .item b { display:block; font-size:15px; }
+  .suggest .item small { color:var(--muted); font-size:12px; }
+  .suggest .empty { padding:10px 14px; color:var(--muted); font-size:14px; }
+  button { width:100%; border:none; border-radius:12px; padding:14px; font-size:16px; font-weight:600; cursor:pointer; }
+  .btn-primary { background:var(--accent); color:#fff; }
+  .btn-primary:disabled { background:#c8ccd0; }
+  .btn-ghost { background:#eef0f2; color:var(--text); }
+  .tariffs { display:flex; gap:8px; }
+  .tariff { flex:1; border:2px solid transparent; border-radius:12px; background:#f6f7f8; padding:10px 6px; text-align:center; cursor:pointer; }
+  .tariff.active { border-color:var(--accent); background:#fff4ec; }
+  .tariff b { display:block; font-size:14px; }
+  .tariff small { color:var(--muted); }
+  .muted { color:var(--muted); font-size:14px; }
+  .big { font-size:24px; font-weight:700; }
+  nav { display:flex; background:#fff; border-top:1px solid #e5e7eb; }
+  nav button { border-radius:0; background:none; padding:12px 0; font-size:13px; font-weight:500; color:var(--muted); }
+  nav button.active { color:var(--accent); }
+  .driver { display:flex; align-items:center; gap:12px; }
+  .driver .avatar { width:52px; height:52px; border-radius:50%; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; font-size:20px; font-weight:700; flex-shrink:0; }
+  .pulse { width:14px; height:14px; border-radius:50%; background:var(--accent); animation:p 1s infinite alternate; }
+  @keyframes p { from{opacity:.3; transform:scale(.8)} to{opacity:1; transform:scale(1.15)} }
+  .hidden { display:none; }
+  .trip { display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid #f0f0f0; font-size:15px; gap:8px; }
+  .trip:last-child { border-bottom:none; }
+  .status-badge { padding:2px 10px; border-radius:8px; font-size:12px; background:#eef0f2; }
+  .status-badge.done { background:#e6f7e6; color:#2e7d32; }
+  .status-badge.canceled { background:#fdecea; color:#c0392b; }
+  .nearby { border:2px solid var(--accent); background:#fff8f2; }
+  .chat-list { max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+  .msg { padding:8px 12px; border-radius:12px; font-size:14px; max-width:80%; word-break:break-word; }
+  .msg.user { align-self:flex-end; background:var(--accent); color:#fff; }
+  .msg.driver { align-self:flex-start; background:#f0f1f3; }
+  .quick { display:flex; gap:6px; margin-top:10px; flex-wrap:wrap; }
+  .chip { width:auto; padding:6px 12px; font-size:13px; border-radius:20px; background:#f0f1f3; color:var(--text); }
+  #chatInput { flex:1; background:#f0f1f3; border-radius:12px; padding:10px 12px; }
+  #chatSend { width:46px; padding:10px 0; background:var(--accent); color:#fff; font-size:18px; }
+  .stars { display:flex; gap:6px; justify-content:center; margin:10px 0; font-size:32px; user-select:none; }
+  .stars span { color:#ddd; cursor:pointer; transition:color .15s; }
+  .stars span.on { color:var(--accent); }
+  .admin-input { width:100%; border:1px solid #e5e7eb; border-radius:10px; padding:8px 10px; margin-top:6px; font-size:14px; }
+  .admin-card { border:1px solid #eee; border-radius:12px; padding:10px; margin-top:10px; }
+  .badge { padding:2px 10px; border-radius:8px; font-size:12px; font-weight:600; }
+  .badge.free { background:#e6f7e6; color:#2e7d32; }
+  .badge.busy { background:#fdecea; color:#c0392b; }
+  .admin-actions { display:flex; gap:8px; margin-top:8px; }
+  .admin-actions button { padding:10px; font-size:14px; }
+  .btn-danger { background:#fdecea; color:#c0392b; }
+  .stat-row { display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #f0f0f0; font-size:14px; gap:8px; }
+  .stat-row:last-child { border-bottom:none; }
+  .stat-row b { white-space:nowrap; }
+  .bar { height:6px; border-radius:3px; background:#f0f1f3; margin-top:4px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); border-radius:3px; }
+  .stat-title { margin-top:12px; font-weight:600; font-size:14px; }
+  #map { height:340px; border-radius:14px; box-shadow:0 1px 2px rgba(0,0,0,.08); z-index:1; }
+  .car-icon { font-size:22px; text-align:center; line-height:28px; }
+  .leaflet-control-attribution { font-size:10px; }
+</style>
+</head>
+<body>
+<header>Соточка <span>такси по Губахе · внутри ВКонтакте</span></header>
+
+<main>
+  <!-- Экран заказа -->
+  <section id="screen-order">
+    <div class="card">
+      <div class="row">
+        <span class="dot from"></span>
+        <div class="addr-wrap">
+          <input id="fromAddr" placeholder="Откуда" value="Моё местоположение" autocomplete="off">
+          <div class="suggest hidden" id="suggestFrom"></div>
+        </div>
+      </div>
+      <div class="divider"></div>
+      <div class="row">
+        <span class="dot to"></span>
+        <div class="addr-wrap">
+          <input id="toAddr" placeholder="Куда поедем? (например: Автостанция)" autocomplete="off">
+          <div class="suggest hidden" id="suggestTo"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="tariffs" id="tariffs">
+        <div class="tariff active" data-tariff="economy"><b>Эконом</b><small>—</small></div>
+        <div class="tariff" data-tariff="comfort"><b>Комфорт</b><small>—</small></div>
+        <div class="tariff" data-tariff="kids"><b>Детский</b><small>—</small></div>
+      </div>
+      <div class="row" style="margin-top:12px; justify-content:space-between">
+        <span class="muted" id="estDetail">Укажите адрес назначения</span>
+        <span class="big" id="estPrice">—</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <b>Уточнения поездки</b>
+      <div class="row" style="margin-top:6px;gap:8px">
+        <input type="checkbox" id="roundTripChk" style="width:18px;height:18px">
+        <span>Обратно <span class="muted">(+50% за обрат)</span></span>
+      </div>
+      <div class="row" style="margin-top:6px;gap:8px">
+        <span class="muted">Заезды:</span>
+        <input id="stopsInput" type="number" min="0" max="5" value="0" style="width:52px">
+        <span class="muted">точек × 30 ₽</span>
+      </div>
+      <div class="row" style="margin-top:6px;gap:8px">
+        <span class="muted">Ожидание:</span>
+        <input id="waitInput" type="number" min="0" max="120" value="0" style="width:52px">
+        <span class="muted">мин (5 мин бесплатно, далее 10 ₽/мин)</span>
+      </div>
+      <button class="btn-ghost" id="priceListBtn" style="margin-top:8px">Показать прайс ✨</button>
+      <div id="priceListBox" class="hidden"></div>
+    </div>
+
+    <div class="card">
+      <b>Способ оплаты</b>
+      <div class="row" style="margin-top:6px;gap:8px">
+        <button class="btn-ghost" id="payCashBtn" style="flex:1">Наличные 💵</button>
+        <button class="btn-ghost" id="payCardBtn" style="flex:1">Карта 💳</button>
+      </div>
+      <div class="muted" id="payHint" style="margin-top:4px"></div>
+    </div>
+    <button class="btn-primary" id="orderBtn" disabled>Заказать</button>
+    <button class="btn-ghost" id="geoBtn">Определить моё местоположение</button>
+  </section>
+
+  <!-- Экран поездки -->
+  <section id="screen-trip" class="hidden">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <span class="muted" id="tripStatus">Ищем водителя…</span>
+        <span class="pulse"></span>
+      </div>
+      <div id="driverCard" class="hidden" style="margin-top:12px">
+        <div class="driver">
+          <div class="avatar" id="dAvatar">А</div>
+          <div>
+            <b id="dName">—</b>
+            <div class="muted" id="dCar">—</div>
+            <div class="muted">★ <span id="dRating">—</span> · <span id="dEta">—</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" id="changeCard">
+      <b>Изменить маршрут</b>
+      <div class="row" style="margin-top:6px;gap:8px">
+        <input id="chToInput" placeholder="Новый адрес (например: Кизел, вокзал)" autocomplete="off" style="flex:1">
+        <button id="chToBtn">→</button>
+      </div>
+      <div class="muted" id="chToMsg" style="margin-top:4px"></div>
+    </div>
+
+    <div class="card nearby hidden" id="nearbyCard">
+      <b style="font-size:17px">🚕 Водитель рядом!</b>
+      <div class="muted" style="margin-top:4px" id="nearbyText">Машина подана к точке отправления</div>
+      <button class="btn-primary" id="confirmBtn" style="margin-top:10px">Водитель у меня</button>
+    </div>
+
+    <div class="card" id="chatCard">
+      <b>Чат с водителем</b>
+      <div id="chatList" class="chat-list"><div class="muted">Напишите водителю — он ответит (демо)</div></div>
+      <div class="quick">
+        <button class="chip" data-text="Выхожу">Выхожу</button>
+        <button class="chip" data-text="Подождите 5 минут">Подождите 5 минут</button>
+        <button class="chip" data-text="Встречайте у входа">Встречайте у входа</button>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <input id="chatInput" placeholder="Сообщение водителю" autocomplete="off">
+        <button id="chatSend">→</button>
+      </div>
+    </div>
+
+    <div class="card nearby hidden" id="ratingCard">
+      <b>Оцените поездку</b>
+      <div class="stars" id="stars">
+        <span data-v="1">★</span><span data-v="2">★</span><span data-v="3">★</span><span data-v="4">★</span><span data-v="5">★</span>
+      </div>
+      <button class="btn-primary" id="rateBtn" disabled>Отправить</button>
+      <button class="btn-ghost" id="laterBtn" style="margin-top:8px">Позже</button>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><span class="muted">Стоимость поездки</span><span class="big" id="tripPrice">—</span></div>
+      <div class="row" style="margin-top:6px"><span class="muted">Маршрут</span><span class="muted" id="tripRoute" style="text-align:right">—</span></div>
+      <div class="row" style="margin-top:6px"><span class="muted">Оплата</span><span id="tripPay" style="text-align:right">—</span></div>
+    </div>
+    <div class="card hidden" id="payRow">
+      <div class="row" style="justify-content:space-between">
+        <span class="muted" id="payText">Оплата</span>
+        <span id="payBadge"></span>
+      </div>
+      <button class="btn-primary hidden" id="payBtn" style="margin-top:8px">Оплатить</button>
+    </div>
+    <button class="btn-ghost" id="cancelBtn">Отменить поездку</button>
+  </section>
+
+  <!-- Карта -->
+  <section id="screen-map" class="hidden">
+    <div id="map"></div>
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <span class="muted" id="mapInfo">Выберите точки маршрута</span>
+        <button class="btn-ghost" id="ruMapBtn" style="padding:4px 10px">🇷🇺 Вся Россия</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- История -->
+  <section id="screen-history" class="hidden">
+    <div class="card" id="historyList"><div class="muted">Пока нет поездок</div></div>
+  </section>
+
+  <!-- Профиль -->
+  <section id="screen-profile" class="hidden">
+    <div class="card">
+      <div class="row">
+        <img id="pAvatar" style="width:56px;height:56px;border-radius:50%" src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt="">
+        <div><b id="pName">Гость</b><div class="muted" id="pId">—</div></div>
+      </div>
+    </div>
+    <div class="card" id="payBlock">
+      <b>Способы оплаты</b>
+      <div id="payCard" style="margin-top:6px"><div class="muted">Загрузка…</div></div>
+    </div>
+    <div class="card">
+      <div class="muted">Соточка · геокодер Губахи (справочник + OpenStreetMap) · маршрут через OSRM · оплата ЮKassa (демо без ключей).</div>
+    </div>
+  </section>
+
+  <!-- Водитель -->
+  <section id="screen-driver" class="hidden">
+    <div class="card hidden" id="driverNotReg">
+      <b>Стать водителем «Соточки»</b>
+      <input class="admin-input" id="drName" placeholder="Имя" maxlength="60">
+      <input class="admin-input" id="drCar" placeholder="Марка авто, например Lada Granta" maxlength="60">
+      <input class="admin-input" id="drPlate" placeholder="Гос. номер, например А123ВС | 59" maxlength="15">
+      <button class="btn-primary" id="drRegBtn" style="margin-top:8px">Зарегистрироваться</button>
+      <div class="muted" id="drRegMsg" style="margin-top:4px"></div>
+    </div>
+    <div id="driverPanel" class="hidden">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div><b id="drPName">—</b><div class="muted" id="drPCar">—</div></div>
+          <span class="status-badge" id="drStatus"></span>
+        </div>
+        <button class="btn-primary" id="drOnlineBtn" style="margin-top:8px"></button>
+      </div>
+      <div class="card">
+        <b>Текущий заказ</b>
+        <div id="drOrderBody" style="margin-top:6px" class="muted">—</div>
+      </div>
+      <div class="card">
+        <b>Заработок</b>
+        <div class="stat-row" style="margin-top:6px"><span>Сегодня</span><b id="drEarnToday">0 ₽</b></div>
+        <div class="stat-row"><span>Поездок сегодня</span><b id="drTripsToday">0</b></div>
+        <div class="stat-row"><span>Всего заработано</span><b id="drEarnTotal">0 ₽</b></div>
+      </div>
+      <div class="card">
+        <b>Выплаты</b>
+        <div class="stat-row" style="margin-top:6px"><span>К выплате</span><b id="drBal">0 ₽</b></div>
+        <div class="stat-row"><span>Выплачено всего</span><b id="drPaidOut">0 ₽</b></div>
+        <button class="btn-primary hidden" id="drPayoutBtn" style="margin-top:8px">Вывести на карту</button>
+      </div>
+      <div class="card">
+        <b>Карта для выплат</b>
+        <div id="drCardBody" style="margin-top:6px"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Админ-панель -->
+  <section id="screen-admin" class="hidden">
+    <div class="card">
+      <b>Админ-панель: водители</b>
+      <input id="adminToken" class="admin-input" placeholder="Токен администратора (по умолчанию sotochka-admin)" autocomplete="off">
+      <div class="admin-actions">
+        <button class="btn-primary" id="adminLoad">Загрузить водителей</button>
+      </div>
+      <div class="muted" style="margin-top:8px" id="adminNote">На сервере токен задаётся переменной окружения ADMIN_TOKEN.</div>
+    </div>
+    <div id="adminList"></div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <b>Статистика</b>
+        <button id="statRefresh" style="width:auto; padding:8px 14px; font-size:13px">Обновить</button>
+      </div>
+      <div id="statBox" class="muted" style="margin-top:8px">Нажмите «Обновить» (нужен токен выше)</div>
+    </div>
+
+    <div class="card">
+      <b>Новый водитель</b>
+      <input id="na_name" class="admin-input" placeholder="Имя">
+      <input id="na_car" class="admin-input" placeholder="Машина (например, Lada Granta)">
+      <input id="na_plate" class="admin-input" placeholder="Госномер (А123ВС | 59)">
+      <input id="na_lat" class="admin-input" placeholder="Широта, например 58.8424">
+      <input id="na_lon" class="admin-input" placeholder="Долгота, например 57.5551">
+      <div class="admin-actions">
+        <button class="btn-primary" id="adminAddBtn">Добавить</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button data-screen="order" class="active">Заказ</button>
+  <button data-screen="map">Карта</button>
+  <button data-screen="history">История</button>
+  <button data-screen="profile">Профиль</button>
+  <button data-screen="driver">Водитель</button>
+  <button data-screen="admin">Админ</button>
+</nav>
+
+<script>
+// Адрес бэкенда: задаётся в config.js (пустая строка = тот же хост)
+const API_URL = window.SOTOCHKA_API || '';
+
+let me = null;               // профиль VK
+let geo = null;              // {lat, lon} текущая геолокация
+let tariff = 'economy';
+let estimates = {};
+let currentOrder = null;
+let pollTimer = null;
+let ratingShown = false;
+let selectedStars = 0;
+
+let fromGeo = null;          // {lat, lon, address}
+let toGeo = null;
+
+const $ = (id) => document.getElementById(id);
+const show = (name) => {
+  ['order','trip','map','history','profile','admin'].forEach((s) =>
+    $('screen-' + s).classList.toggle('hidden', s !== name));
+  hideSuggest('from'); hideSuggest('to');
+  if (name === 'map') renderMap();
+};
+
+// ---- VK Bridge ----
+async function initVk() {
+  try {
+    await vkBridge.send('VKWebAppInit');
+    const user = await vkBridge.send('VKWebAppGetUserInfo');
+    me = { id: user.id, name: user.first_name + ' ' + user.last_name, photo: user.photo_100 };
+    $('pName').textContent = me.name;
+    $('pId').textContent = 'VK ID: ' + me.id;
+    if (user.photo_100) $('pAvatar').src = user.photo_100;
+  } catch (e) {
+    me = { id: 'demo', name: 'Демо-пользователь', photo: null };
+    $('pName').textContent = me.name;
+    $('pId').textContent = 'демо-режим вне VK';
+  }
+}
+
+// ---- Геолокация ----
+async function getGeo() {
+  try {
+    const r = await vkBridge.send('VKWebAppGetGeodata');
+    geo = { lat: r.coords.lat, lon: r.coords.long };
+    fromGeo = { lat: geo.lat, lon: geo.lon, address: 'Моё местоположение' };
+    $('fromAddr').value = fromGeo.address;
+    recalcEstimate();
+    if (map) renderMap();
+  } catch (e) {
+    $('fromAddr').value = 'Доступ к геолокации не выдан — введите адрес';
+  }
+}
+
+// ---- Автоподстановка адресов ----
+function hideSuggest(which) { $('suggest' + (which === 'from' ? 'From' : 'To')).classList.add('hidden'); }
+
+async function suggestAddress(which) {
+  const input = $(which + 'Addr');
+  const q = input.value.trim();
+  if (q.length < 2) { hideSuggest(which); return; }
+  try {
+    const res = await fetch(API_URL + '/api/geocode?q=' + encodeURIComponent(q));
+    const list = await res.json();
+    renderSuggest(which, list);
+  } catch (e) { hideSuggest(which); }
+}
+
+function renderSuggest(which, list) {
+  const box = $('suggest' + (which === 'from' ? 'From' : 'To'));
+  if (!list.length) {
+    box.innerHTML = '<div class="empty">Ничего не найдено</div>';
+    box.classList.remove('hidden');
+    return;
+  }
+  box.innerHTML = list.map((c, i) =>
+    `<div class="item" data-i="${i}"><b>${c.title}</b><small>${c.address} · ${c.source}</small></div>`
+  ).join('');
+  box.querySelectorAll('.item').forEach((el) =>
+    el.addEventListener('mousedown', (ev) => {
+      ev.preventDefault();
+      pickSuggest(which, list[+el.dataset.i]);
+    }));
+  box.classList.remove('hidden');
+}
+
+function pickSuggest(which, cand) {
+  const input = $(which + 'Addr');
+  input.value = cand.title + ', ' + cand.address;
+  if (which === 'from') fromGeo = { lat: cand.lat, lon: cand.lon, address: cand.title };
+  else toGeo = { lat: cand.lat, lon: cand.lon, address: cand.title };
+  hideSuggest(which);
+  recalcEstimate();
+  if (map) renderMap();
+}
+
+async function geocodeOrGeo(which) {
+  if (which === 'from' && fromGeo) return fromGeo;
+  if (which === 'to' && toGeo) return toGeo;
+  const text = $(which + 'Addr').value.trim();
+  if (text.length < 2) return null;
+  try {
+    const res = await fetch(API_URL + '/api/geocode?q=' + encodeURIComponent(text));
+    const list = await res.json();
+    if (!list.length) return null;
+    pickSuggest(which, list[0]);
+    return which === 'from' ? fromGeo : toGeo;
+  } catch (e) { return null; }
+}
+
+// ---- Оценка стоимости ----
+async function recalcEstimate() {
+  if (!fromGeo || !toGeo) return;
+  const tList = ['economy','comfort','kids'];
+  try {
+    const q = `fromLat=${fromGeo.lat}&fromLon=${fromGeo.lon}&toLat=${toGeo.lat}&toLon=${toGeo.lon}&localHour=${new Date().getHours()}`
+      + `&roundTrip=${$('roundTripChk').checked ? 1 : 0}&stops=${+$('stopsInput').value || 0}&waitingMin=${+$('waitInput').value || 0}`;
+    const results = await Promise.all(tList.map((t) =>
+      fetch(`${API_URL}/api/estimate?${q}&tariff=${t}`).then((r) => r.json())));
+    tList.forEach((t, i) => {
+      estimates[t] = results[i];
+      document.querySelector(`.tariff[data-tariff="${t}"] small`).textContent = results[i].price + ' ₽';
+    });
+    updateEstimateLine();
+    $('orderBtn').disabled = false;
+  } catch (e) {
+    $('estDetail').textContent = 'Сервер недоступен';
+  }
+}
+
+function updateEstimateLine() {
+  const est = estimates[tariff];
+  if (!est) return;
+  $('estPrice').textContent = est.price + ' ₽';
+  const label = est.priceType === 'fixed-day' ? 'Фикс (город, день)'
+    : est.priceType === 'fixed-night' ? 'Фикс (город, ночь)'
+    : est.priceType === 'intercity' ? 'Прайс (межгород)'
+    : 'По тарифу';
+  let line = `${label} · ${est.distanceKm} км · ~${est.minutes} мин`;
+  if (est.destination) line = `${est.destination} · ${line}`;
+  const b = est.breakdown;
+  if (b) {
+    const parts = [];
+    if (b.roundTripFee) parts.push(`обрат +${b.roundTripFee}`);
+    if (b.stopsFee) parts.push(`заезды +${b.stopsFee}`);
+    if (b.waitingFee) parts.push(`ожидание +${b.waitingFee}`);
+    if (parts.length) line += ' · ' + parts.join(', ');
+  }
+  if (est.prepayRequired) line += ' · ⚠️ 100% предоплата';
+  $('estDetail').textContent = line;
+}
+
+// ---- Заказ ----
+// refresh выбора при показе экрана заказа
+const _prevShow = show;
+show = function (name) {
+  if (name === 'driver') {
+    loadDriverScreen();
+    clearInterval(driverScreenTimer);
+    driverScreenTimer = setInterval(() => {
+      if (driverToken && !$('screen-driver').classList.contains('hidden')) loadDriverOrder();
+    }, 3000);
+  } else {
+    clearInterval(driverScreenTimer);
+  }
+  _prevShow(name);
+};
+
+const _origShow = show;
+show = function (name) {
+  if (name === 'order') { loadBoundCard().then(() => setPayMethod(payMethod)); }
+  _origShow(name);
+};
+
+// ---- Выбор способа оплаты ----
+let payMethod = 'cash';
+let boundCard = null;
+
+async function loadBoundCard() {
+  try {
+    const res = await fetch(API_URL + '/api/payments/method/' + encodeURIComponent(me ? String(me.id) : 'demo'));
+    boundCard = await res.json();
+  } catch (e) { boundCard = null; }
+}
+
+function setPayMethod(m) {
+  payMethod = m;
+  $('payCashBtn').className = m === 'cash' ? 'btn-primary' : 'btn-ghost';
+  $('payCardBtn').className = m === 'card' ? 'btn-primary' : 'btn-ghost';
+  $('payCardBtn').textContent = boundCard && boundCard.last4
+    ? `Карта •• ${boundCard.last4} 💳`
+    : 'Карта (привязать) 💳';
+  $('payHint').textContent = m === 'cash'
+    ? 'Оплатите водителю при прибытии'
+    : (boundCard && boundCard.last4
+        ? `Списание с карты •• ${boundCard.last4} после поездки`
+        : 'Карта ещё не привязана — поездку можно оплатить позже');
+}
+
+$('payCashBtn').addEventListener('click', () => setPayMethod('cash'));
+$('payCardBtn').addEventListener('click', () => setPayMethod('card'));
+
+async function createOrder() {
+  const f = await geocodeOrGeo('from');
+  const t = await geocodeOrGeo('to');
+  if (!f) return alert('Укажите точку отправления (кнопка геолокации или подсказки)');
+  if (!t) return alert('Укажите адрес назначения через подсказки');
+  const body = {
+    userId: me ? me.id : 'demo',
+    userName: me ? me.name : 'Гость',
+    from: f,
+    to: t,
+    tariff,
+    paymentMethod: payMethod,
+    localHour: new Date().getHours(),
+    roundTrip: !!$('roundTripChk').checked,
+    stops: +$('stopsInput').value || 0,
+    waitingMin: +$('waitInput').value || 0,
+  };
+  const res = await fetch(API_URL + '/api/orders', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  currentOrder = await res.json();
+  if (currentOrder.error) return alert(currentOrder.error);
+  fromGeo = currentOrder.from; toGeo = currentOrder.to;
+  ratingShown = false; selectedStars = 0;
+  show('trip');
+  renderTrip();
+  if (map) renderMap();
+  pollTimer = setInterval(pollTrip, 2000);
+}
+
+async function pollTrip() {
+  if (!currentOrder) return;
+  const res = await fetch(API_URL + '/api/orders/' + currentOrder.id);
+  currentOrder = await res.json();
+  renderTrip();
+  if (map && !$('screen-map').classList.contains('hidden')) renderMap();
+  if (currentOrder.status === 'done' || currentOrder.status === 'canceled') clearInterval(pollTimer);
+  if (currentOrder.status === 'canceled') setTimeout(() => { show('order'); loadHistory(); }, 1500);
+}
+
+function renderTrip() {
+  const o = currentOrder;
+  const labels = { search: 'Ищем водителя…', arrived: 'Водитель приехал!', driving: 'В пути…', done: 'Поездка завершена', canceled: 'Отменено' };
+  $('tripStatus').textContent = o.status === 'driving'
+    ? 'В пути… осталось ~' + Math.max(1, o.etaMin || 1) + ' мин · приедете в ' + fmtArrive(o.etaMin || 1)
+    : (o.status === 'search' && o.queued
+      ? 'Все водители на линии заняты — ваш заказ у ближайшего освободившегося, придёт через ~' + Math.max(1, o.etaMin) + ' мин'
+      : (labels[o.status] || o.status));
+  $('tripPrice').textContent = o.price + ' ₽';
+  const near = $('nearbyCard');
+  if (o.status === 'arrived') {
+    near.classList.remove('hidden');
+    if (o.driver) $('nearbyText').textContent = o.driver.name + ' ждёт у машины ' + o.driver.car;
+  } else {
+    near.classList.add('hidden');
+  }
+  const finished = o.status === 'done' || o.status === 'canceled';
+  $('cancelBtn').classList.toggle('hidden', finished);
+  $('changeCard').classList.toggle('hidden', finished);
+  $('chatCard').classList.toggle('hidden', finished);
+  const showRating = o.status === 'done' && !o.rating;
+  $('ratingCard').classList.toggle('hidden', !showRating);
+  if (showRating && !ratingShown) { ratingShown = true; renderStars(); }
+  renderPayRow(o);
+  renderChat();
+  if (o.paymentMethod === 'cash') {
+    $('tripPay').textContent = 'Наличные 💵';
+  } else {
+    $('tripPay').textContent = o.paid ? `Карта, оплачено ✓` : 'Карта 💳';
+  }
+  const navParts = [];
+  if (o.distanceKm != null) navParts.push(fmtDist(o.distanceKm));
+  if (o.minutes) navParts.push('~' + o.minutes + ' мин');
+  if (o.minutes) navParts.push('приедете в ' + fmtArrive(o.status === 'driving' ? (o.etaMin || o.minutes) : o.minutes));
+  if (o.tripRoutes && o.tripRoutes.length > 1) navParts.push('маршрут ' + ((o.tripRouteIdx || 0) + 1) + ' из ' + o.tripRoutes.length);
+  $('tripRoute').textContent = (o.toAddr || o.fromAddr)
+    ? `${o.fromAddr || ''} → ${o.toAddr || ''} · ${navParts.join(' · ')}`
+    : navParts.join(' · ');
+  if (o.driver && o.status !== 'search') {
+    $('driverCard').classList.remove('hidden');
+    $('dAvatar').textContent = (o.driver.name || '?')[0];
+    $('dName').textContent = o.driver.name;
+    $('dCar').textContent = o.driver.car + ' · ' + o.driver.plate;
+    $('dRating').textContent = o.driver.rating;
+    if (o.status === 'driving') {
+      $('dEta').textContent = 'в пути: ' + fmtDist(o.distanceKm) + ' · приедете в ' + fmtArrive(o.etaMin || o.minutes);
+    } else if (o.pickupDistanceKm != null) {
+      $('dEta').textContent = 'приедет через ' + Math.max(1, o.etaMin) + ' мин · ' + fmtArrive(o.etaMin) + ' · ' + fmtDist(o.pickupDistanceKm);
+    } else {
+      if (o.queued && o.status === 'search') {
+        $('dEta').textContent = 'освободится через ~' + Math.max(1, o.etaMin) + ' мин · приедет в ' + fmtArrive(o.etaMin);
+      } else {
+        $('dEta').textContent = o.status === 'arrived' ? 'уже здесь' : 'приедет через ' + Math.max(1, o.etaMin) + ' мин · ' + fmtArrive(o.etaMin);
+      }
+    }
+  } else {
+    $('driverCard').classList.add('hidden');
+  }
+}
+
+$('chToBtn').addEventListener('click', async () => {
+  const toAddr = ($('chToInput').value || '').trim();
+  if (!toAddr || !currentOrder) return;
+  try {
+    const res = await fetch(`${API_URL}/api/orders/${currentOrder.id}/destination`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ toAddr }),
+    });
+    const o = await res.json();
+    if (res.ok && !o.error) {
+      currentOrder = o;
+      toGeo = o.to;
+      $('chToInput').value = '';
+      $('chToMsg').textContent = 'Пункт назначения изменён: ' + (o.toAddr || '') + ' · новая цена ' + o.price + ' ₽';
+      renderTrip();
+      if (map) renderMap();
+      setTimeout(() => { $('chToMsg').textContent = ''; }, 6000);
+    } else {
+      $('chToMsg').textContent = o.error || 'Не удалось изменить пункт назначения';
+    }
+  } catch (e) {
+    $('chToMsg').textContent = 'Сервер недоступен';
+  }
+});
+
+async function confirmPickup() {
+  await fetch(`${API_URL}/api/orders/${currentOrder.id}/confirm`, { method: 'POST' });
+}
+
+async function cancelTrip() {
+  await fetch(`${API_URL}/api/orders/${currentOrder.id}/cancel`, { method: 'POST' });
+  clearInterval(pollTimer);
+  show('order');
+  loadHistory();
+}
+
+// ---- Чат ----
+function renderChat() {
+  if (!currentOrder) return;
+  const list = $('chatList');
+  const chat = currentOrder.chat || [];
+  list.innerHTML = chat.length
+    ? chat.map((m) => `<div class="msg ${m.from}">${m.text}</div>`).join('')
+    : '<div class="muted">Напишите водителю — он ответит (демо)</div>';
+  list.scrollTop = list.scrollHeight;
+}
+
+async function sendChat(text) {
+  text = (text || '').trim();
+  if (!text || !currentOrder) return;
+  $('chatInput').value = '';
+  currentOrder.chat = currentOrder.chat || [];
+  currentOrder.chat.push({ from: 'user', text, at: new Date().toISOString() });
+  renderChat();
+  try {
+    await fetch(`${API_URL}/api/orders/${currentOrder.id}/chat`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'user', text }),
+    });
+    setTimeout(pollTrip, 3000); // подтянуть ответ водителя
+  } catch (e) { /* оффлайн — сообщение только локально */ }
+}
+
+// ---- Рейтинг ----
+function renderStars() {
+  selectedStars = 0;
+  paintStars(0);
+  $('rateBtn').disabled = true;
+}
+
+function paintStars(n) {
+  document.querySelectorAll('#stars span').forEach((s) =>
+    s.classList.toggle('on', +s.dataset.v <= n));
+}
+
+function selectRating(n) {
+  selectedStars = n;
+  paintStars(n);
+  $('rateBtn').disabled = false;
+}
+
+async function submitRating() {
+  if (!selectedStars || !currentOrder) return;
+  try {
+    await fetch(`${API_URL}/api/orders/${currentOrder.id}/rate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ stars: selectedStars }),
+    });
+  } catch (e) { /* без сети — не блокируем */ }
+  currentOrder.rating = { stars: selectedStars };
+  show('order');
+  loadHistory();
+}
+
+// ---- История ----
+async function loadHistory() {
+  const uid = me ? me.id : 'demo';
+  const list = await fetch(`${API_URL}/api/users/${uid}/orders`).then((r) => r.json());
+  const box = $('historyList');
+  if (!list.length) { box.innerHTML = '<div class="muted">Пока нет поездок</div>'; return; }
+  box.innerHTML = list.map((o) => {
+    const badge = o.status === 'done' ? 'done' : o.status === 'canceled' ? 'canceled' : '';
+    const route = o.toAddr ? `${o.fromAddr || '—'} → ${o.toAddr}` : `${o.distanceKm} км`;
+    return `<div class="trip"><span>${o.createdAt.slice(11,16)} · ${o.tariff}<br><small class="muted">${route}</small></span>
+      <span style="white-space:nowrap">${o.price} ₽${o.paid ? ' 💳' : ''}${o.rating ? ' ★' + o.rating.stars : ''} <span class="status-badge ${badge}">${o.status}</span></span></div>`;
+  }).join('');
+}
+
+// ---- Карта ----
+let map = null;
+let mapLayers = [];
+let routeCache = {};
+
+function ensureMap() {
+  if (map) return;
+  map = L.map('map', { zoomControl: true }).setView([58.8424, 57.5551], 13);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '© OpenStreetMap',
+  }).addTo(map);
+  // карта России: отлёчить, чтобы увидеть всю страну — тайлы OSM покрывают её целиком
+  $('ruMapBtn').addEventListener('click', () => {
+    map.setView([61, 75], 3);
+  });
+}
+
+function clearMapLayers() {
+  mapLayers.forEach((l) => map.removeLayer(l));
+  mapLayers = [];
+}
+
+function addMarker(lat, lon, color, label, iconHtml) {
+  const m = iconHtml
+    ? L.marker([lat, lon], { icon: L.divIcon({ html: iconHtml, className: 'car-icon', iconSize: [28, 28] }) })
+    : L.circleMarker([lat, lon], { radius: 7, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 });
+  m.addTo(map).bindTooltip(label || '');
+  mapLayers.push(m);
+}
+
+function addPolyline(coords, style) {
+  const p = L.polyline(coords, style).addTo(map);
+  mapLayers.push(p);
+}
+
+// Расстояние в метрах или километрах: 850 м / 12,4 км
+function fmtDist(km) {
+  if (km == null || !isFinite(km)) return '—';
+  const m = km * 1000;
+  if (m < 1000) return Math.round(m) + ' м';
+  return (m / 1000).toFixed(1).replace('.', ',') + ' км';
+}
+
+// Время прибытия: сейчас + минуты
+function fmtArrive(min) {
+  const d = new Date(Date.now() + (min || 0) * 60000);
+  return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+}
+
+// Реальный маршрут по дорогам через демо-OSRM; фолбэк — прямая линия.
+// Возвращает {coords, distM, durS} — для линий и навигационных подписей.
+async function fetchRoute(a, b) {
+  const key = [a.lat, a.lon, b.lat, b.lon].map((v) => v.toFixed(5)).join(',');
+  if (routeCache[key]) return routeCache[key];
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson`;
+    const d = await fetch(url).then((r) => r.json());
+    if (d.code === 'Ok' && d.routes[0]) {
+      const info = {
+        coords: d.routes[0].geometry.coordinates.map((c) => [c[1], c[0]]),
+        distM: d.routes[0].distance,
+        durS: d.routes[0].duration,
+      };
+      routeCache[key] = info;
+      return info;
+    }
+  } catch (e) { /* без сети рисуем прямую */ }
+  return null;
+}
+
+// Варианты маршрута с альтернативами (для выбора водителем)
+let tripAltCache = {};
+async function fetchTripAlts(a, b) {
+  const key = [a.lat, a.lon, b.lat, b.lon].map((v) => v.toFixed(5)).join(',');
+  if (tripAltCache[key]) return tripAltCache[key];
+  try {
+    const url = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=full&geometries=geojson&alternatives=true`;
+    const d = await fetch(url).then((r) => r.json());
+    if (d.code === 'Ok' && d.routes) {
+      const list = d.routes.map((r) => ({
+        coords: r.geometry.coordinates.map((c) => [c[1], c[0]]),
+        distM: r.distance,
+        durS: r.duration,
+      })).sort((x, y) => x.distM - y.distM).slice(0, 3);
+      tripAltCache[key] = list;
+      return list;
+    }
+  } catch (e) { /* без сети — один маршрут */ }
+  return [{ coords: [[a.lat, a.lon], [b.lat, b.lon]], distM: null, durS: null }];
+}
+
+// Инфо о последнем маршруте для подписей
+let legPickupInfo = null, legTripInfo = null;
+
+async function renderMap() {
+  ensureMap();
+  clearMapLayers();
+  const pts = [];
+  if (fromGeo) pts.push(fromGeo);
+  if (toGeo) pts.push(toGeo);
+  if (!pts.length) pts.push({ lat: 58.8424, lon: 57.5551 }); // центр Губахи
+
+  const drv = currentOrder && currentOrder.driver ? currentOrder.driver : null;
+  const dpos = currentOrder
+    ? (currentOrder.driverPos || (drv ? { lat: drv.lat, lon: drv.lon } : null))
+    : null;
+  if (dpos) addMarker(dpos.lat, dpos.lon, '#333', 'Водитель: ' + (drv ? drv.name : ''), '🚕');
+  if (fromGeo) addMarker(fromGeo.lat, fromGeo.lon, '#ff7a00', 'Откуда: ' + (fromGeo.address || 'текущее место'));
+  if (toGeo) addMarker(toGeo.lat, toGeo.lon, '#2e7d32', 'Куда: ' + (toGeo.address || 'точка Б'));
+
+    if (dpos && fromGeo && currentOrder.status !== 'driving') {
+    const leg = await fetchRoute(dpos, fromGeo);
+    const style = leg
+      ? { color: '#ffb26b', weight: 4, opacity: .8, dashArray: '6 8' }
+      : { color: '#ffb26b', weight: 4, dashArray: '6 8' };
+    const line = addPolyline((leg && leg.coords) || [[dpos.lat, dpos.lon], [fromGeo.lat, fromGeo.lon]], style);
+    if (leg) {
+      legPickupInfo = { distM: leg.distM, durS: leg.durS };
+      line.bindTooltip(`До пассажира: ${fmtDist(leg.distM / 1000)} · ${Math.max(1, Math.round(leg.durS / 60))} мин`, { sticky: true });
+    }
+  }
+  if (fromGeo && toGeo) {
+    const alts = currentOrder ? await fetchTripAlts(fromGeo, toGeo) : await fetchRoute(fromGeo, toGeo).then((r) => r ? [r] : []);
+    const chosen = currentOrder && alts[Math.min(currentOrder.tripRouteIdx || 0, alts.length - 1)];
+    const main = chosen || alts[0];
+    legTripInfo = { distM: main.distM, durS: main.durS };
+    // альтернативы — тонкой серой линией
+    if (Array.isArray(alts) && alts.length > 1) {
+      alts.forEach((a, i) => {
+        if (i !== (currentOrder ? currentOrder.tripRouteIdx || 0 : 0)) {
+          addPolyline(a.coords, { color: '#999', weight: 3, opacity: .35, dashArray: '4 6' });
+        }
+      });
+    }
+    addPolyline(main.coords, { color: '#ff7a00', weight: 5, opacity: .85 });
+    const mins = Math.max(1, Math.round((main.durS || currentOrder.minutes * 60 || 0) / 60));
+    const km = main.distM != null ? main.distM / 1000 : (estimates[tariff] ? estimates[tariff].distanceKm : currentOrder.distanceKm);
+    $('mapInfo').textContent = `Маршрут: ${fmtDist(km)} · ~${mins} мин · приедете в ${fmtArrive(mins)}`;
+  } else {
+    $('mapInfo').textContent = pts.length === 2 ? 'Маршрут выбран' : 'Выберите точки маршрута';
+  }
+
+  const bounds = L.latLngBounds(pts.map((p) => [p.lat, p.lon]));
+  if (dpos) bounds.extend([dpos.lat, dpos.lon]);
+  map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
+  setTimeout(() => map.invalidateSize(), 50);
+}
+
+// ---- Водитель ----
+let driverToken = localStorage.getItem('sotochka_driver_token') || '';
+let driverScreenTimer = null;
+const DRIVER_HEADERS = () => ({ 'x-driver-token': driverToken, 'Content-Type': 'application/json' });
+
+async function renderDriverCardBlock() {
+  const box = $('drCardBody');
+  try {
+    const res = await fetch(API_URL + '/api/driver/payout-card', { headers: DRIVER_HEADERS() });
+    const card = await res.json();
+    if (card && card.last4) {
+      box.innerHTML = `
+        <div class="stat-row"><span>${card.brand} •• ${card.last4}</span><span style="color:#2e7d32;font-weight:600">привязана</span></div>
+        <button class="btn-ghost" id="drUnbindCard" style="margin-top:8px">Отвязать карту</button>`;
+      $('drUnbindCard').addEventListener('click', async () => {
+        if (!confirm('Отвязать карту для выплат?')) return;
+        await fetch(API_URL + '/api/driver/payout-card', { method: 'DELETE', headers: DRIVER_HEADERS() });
+        renderDriverCardBlock();
+      });
+    } else {
+      box.innerHTML = `
+        <div class="muted">Демо-режим: укажите банк и последние 4 цифры. Для реальных выплат нужен договор ЮKassa на выплаты.</div>
+        <input class="admin-input" id="drCardBrand" placeholder="Банк, например Сбер или МИР">
+        <input class="admin-input" id="drCardLast4" placeholder="Последние 4 цифры карты" maxlength="4" inputmode="numeric">
+        <button class="btn-primary" id="drBindCard" style="margin-top:8px">Привязать карту</button>`;
+      $('drBindCard').addEventListener('click', async () => {
+        const body = {
+          brand: ($('drCardBrand').value || '').trim() || 'Карта',
+          last4: ($('drCardLast4').value || '').replace(/\D/g, '').slice(-4),
+        };
+        const r2 = await fetch(API_URL + '/api/driver/payout-card', {
+          method: 'POST', headers: DRIVER_HEADERS(), body: JSON.stringify(body),
+        });
+        if (r2.ok) renderDriverCardBlock();
+        else { const e2 = await r2.json(); alert(e2.error || 'Не удалось привязать карту'); }
+      });
+    }
+  } catch (e) {
+    box.innerHTML = '<div class="muted">Сервер недоступен</div>';
+  }
+}
+
+function renderDriverPanel(d, stats) {
+  $('driverNotReg').classList.add('hidden');
+  $('driverPanel').classList.remove('hidden');
+  $('drPName').textContent = d.name;
+  $('drPCar').textContent = d.car + ' · ' + d.plate + ' · ★ ' + d.rating;
+  const online = d.online;
+  $('drStatus').textContent = online ? 'на смене' : 'не на смене';
+  $('drStatus').className = 'status-badge ' + (online ? 'done' : 'canceled');
+  $('drOnlineBtn').textContent = online ? 'Выйти со смены' : 'Выйти на смену';
+  if (stats) {
+    $('drEarnToday').textContent = stats.earningsToday + ' ₽';
+    $('drTripsToday').textContent = stats.tripsToday;
+    $('drEarnTotal').textContent = stats.earningsTotal + ' ₽';
+    $('drBal').textContent = (stats.balance || 0) + ' ₽';
+    $('drPaidOut').textContent = (stats.paidOut || 0) + ' ₽';
+    $('drPayoutBtn').classList.toggle('hidden', !(stats.balance > 0));
+  }
+  renderDriverCardBlock();
+}
+
+$('drPayoutBtn').addEventListener('click', async () => {
+  try {
+    const res = await fetch(API_URL + '/api/driver/payout', { method: 'POST', headers: DRIVER_HEADERS() });
+    const p = await res.json();
+    if (res.ok && p.paid) {
+      alert('Переведено на карту •• ' + p.card.last4 + ': ' + p.amount + ' ₽');
+      loadDriverScreen();
+    } else {
+      alert(p.error || 'Не удалось выплатить');
+    }
+  } catch (e) { alert('Сервер недоступен'); }
+});
+
+async function loadDriverScreen() {
+  if (!driverToken) {
+    $('driverNotReg').classList.remove('hidden');
+    $('driverPanel').classList.add('hidden');
+    return;
+  }
+  try {
+    let res = await fetch(API_URL + '/api/driver/me', { headers: DRIVER_HEADERS() });
+    if (res.status === 401) {
+      driverToken = ''; localStorage.removeItem('sotochka_driver_token');
+      return loadDriverScreen();
+    }
+    const data = await res.json();
+    renderDriverPanel(data.driver, data.stats);
+    await loadDriverOrder();
+  } catch (e) {
+    $('driverPanel').classList.remove('hidden');
+    $('drOrderBody').textContent = 'Сервер недоступен';
+  }
+}
+
+async function loadDriverOrder() {
+  try {
+    const res = await fetch(API_URL + '/api/driver/active-order', { headers: DRIVER_HEADERS() });
+    const o = await res.json();
+    const body = $('drOrderBody');
+    if (!o) {
+      body.innerHTML = 'Заказа пока нет — ожидайте на линии';
+    } else {
+      const pay = o.paymentMethod === 'cash' ? '💵 наличные (у пассажира)' : '💳 карта' + (o.paid ? ', оплачено ✓' : '');
+      const st = { search: 'Поиск пассажира — едет к нему', arrived: 'Ожидает на месте', driving: 'В пути' }[o.status] || o.status;
+      // варианты маршрута: водитель может выбрать, иначе — кратчайший (авто)
+      let routesHtml = '';
+      if (o.tripRoutes && o.tripRoutes.length > 1 && ['search', 'arrived'].includes(o.status)) {
+        routesHtml = `<div style="margin-top:8px"><b>Маршрут</b> <span class="muted">— если не выберете, поедем по кратчайшему</span>` +
+          o.tripRoutes.map((r, i) =>
+            `<button class="${i === (o.tripRouteIdx || 0) ? 'btn-primary' : 'btn-ghost'}" data-route="${i}" style="width:100%;margin-top:4px;text-align:left">Маршрут ${i + 1}${r.shortest ? ' · кратчайший' : ''}: ${fmtDist(r.distanceKm)} · ~${r.durationMin} мин</button>`
+          ).join('') + `</div>`;
+      } else if (o.tripRoutes && o.tripRoutes.length > 1) {
+        const cr = o.tripRoutes[o.tripRouteIdx || 0];
+        routesHtml = `<div class="row" style="margin-top:4px"><span class="muted">Маршрут</span><span>${fmtDist(cr.distanceKm)} · ~${cr.durationMin} мин</span></div>`;
+      }
+      body.innerHTML = `
+        <div class="row" style="justify-content:space-between"><b>${o.passengerName}</b><span class="big">${o.price} ₽</span></div>
+        <div class="row" style="margin-top:4px"><span class="muted">Маршрут</span><span style="text-align:right">${o.fromAddr || '—'} → ${o.toAddr || '—'}</span></div>
+        <div class="row" style="margin-top:4px"><span class="muted">Статус</span><span>${st}</span></div>
+        <div class="row" style="margin-top:4px"><span class="muted">Оплата</span><span>${pay}</span></div>
+      <div class="row" style="margin-top:4px"><span class="muted">Вам за поездку</span><span>${o.driverEarnings || 0} ₽ (${o.sharePct || 80}%)</span></div>` + routesHtml;
+    }
+    body.querySelectorAll('[data-route]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        try {
+          const r2 = await fetch(API_URL + '/api/driver/order/route', {
+            method: 'POST', headers: DRIVER_HEADERS(), body: JSON.stringify({ routeIdx: +btn.dataset.route }),
+          });
+          if (!r2.ok) { const e2 = await r2.json(); return alert(e2.error || 'Не удалось выбрать маршрут'); }
+          loadDriverOrder();
+        } catch (e2) { /* тихо */ }
+      });
+    });
+  } catch (e) { /* тихо */ }
+}
+
+$('drRegBtn').addEventListener('click', async () => {
+  const body = {
+    vkId: me ? String(me.id) : 'demo',
+    name: $('drName').value.trim(),
+    car: $('drCar').value.trim(),
+    plate: $('drPlate').value.trim(),
+  };
+  const res = await fetch(API_URL + '/api/driver/register', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  const p = await res.json();
+  if (res.status === 201) {
+    driverToken = p.token;
+    localStorage.setItem('sotochka_driver_token', driverToken);
+    $('drRegMsg').textContent = '';
+    loadDriverScreen();
+  } else if (res.status === 409) {
+    // уже зарегистрирован — просто входим
+    const r2 = await fetch(API_URL + '/api/driver/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vkId: body.vkId }),
+    });
+    const l = await r2.json();
+    if (r2.ok) {
+      driverToken = l.token;
+      localStorage.setItem('sotochka_driver_token', driverToken);
+      loadDriverScreen();
+    } else { $('drRegMsg').textContent = l.error || 'Ошибка входа'; }
+  } else {
+    $('drRegMsg').textContent = p.error || 'Не удалось зарегистрироваться';
+  }
+});
+
+$('drOnlineBtn').addEventListener('click', async () => {
+  if (!driverToken) return;
+  try {
+    const res = await fetch(API_URL + '/api/driver/me', { headers: DRIVER_HEADERS() });
+    const data = await res.json();
+    const res2 = await fetch(API_URL + '/api/driver/online', {
+      method: 'POST', headers: DRIVER_HEADERS(), body: JSON.stringify({ online: !data.driver.online }),
+    });
+    const d2 = await res2.json();
+    renderDriverPanel(d2.driver, data.stats);
+  } catch (e) { alert('Сервер недоступен'); }
+});
+
+// ---- Оплата ----
+function renderPayRow(o) {
+  const row = $('payRow');
+  row.classList.toggle('hidden', o.status !== 'done');
+  if (o.status !== 'done') return;
+  if (o.paid) {
+    $('payText').textContent = 'Оплата';
+    $('payBadge').innerHTML = '<span style="color:#2e7d32;font-weight:600">✓ оплачено</span>';
+    $('payBtn').classList.add('hidden');
+  } else if (o.paymentMethod === 'cash') {
+    $('payText').textContent = 'Оплата наличными — передайте водителю ' + o.price + ' ₽';
+    $('payBadge').innerHTML = '<span class="muted">💵</span>';
+    $('payBtn').classList.add('hidden');
+  } else {
+    $('payText').textContent = 'Поездка не оплачена';
+    $('payBadge').innerHTML = '<span class="muted">' + o.price + ' ₽</span>';
+    $('payBtn').classList.remove('hidden');
+  }
+}
+
+$('payBtn').addEventListener('click', async () => {
+  if (!currentOrder) return;
+  try {
+    const res = await fetch(`${API_URL}/api/orders/${currentOrder.id}/pay`, { method: 'POST' });
+    const p = await res.json();
+    if (res.ok && p.paid) {
+      currentOrder.paid = true;
+      renderPayRow(currentOrder);
+      loadHistory();
+    } else if (p.needBind) {
+      alert('Сначала привяжите карту во вкладке «Профиль»');
+    } else if (p.confirmationUrl) {
+      location.href = p.confirmationUrl;
+    } else {
+      alert(p.error || p.message || 'Не удалось оплатить');
+    }
+  } catch (e) { alert('Сервер недоступен'); }
+});
+
+async function renderPayBlock() {
+  const box = $('payCard');
+  const userId = me ? String(me.id) : '';
+  if (!userId) { box.innerHTML = '<div class="muted">Откройте приложение в VK или дождитесь профиля</div>'; return; }
+  try {
+    const res = await fetch(`${API_URL}/api/payments/method/${encodeURIComponent(userId)}`);
+    const card = await res.json();
+    if (card && card.last4) {
+      box.innerHTML = `
+        <div class="stat-row"><span>${card.brand} •• ${card.last4}</span><span style="color:#2e7d32;font-weight:600">привязана</span></div>
+        <button class="btn-ghost" id="unbindBtn" style="margin-top:8px">Отвязать карту</button>`;
+      $('unbindBtn').addEventListener('click', async () => {
+        if (!confirm('Отвязать карту?')) return;
+        await fetch(`${API_URL}/api/payments/method/${encodeURIComponent(userId)}`, { method: 'DELETE' });
+        renderPayBlock();
+      });
+    } else {
+      box.innerHTML = `
+        <div class="muted">Демо-режим: укажите последние 4 цифры тестовой карты. Для реальных платежей добавьте ключи ЮKassa на сервере.</div>
+        <input id="cardLast4" class="admin-input" placeholder="Последние 4 цифры, например 4444" maxlength="4" inputmode="numeric">
+        <button class="btn-primary" id="bindBtn" style="margin-top:8px">Привязать карту</button>`;
+      $('bindBtn').addEventListener('click', async () => {
+        const last4 = ($('cardLast4').value || '').replace(/\D/g, '').slice(-4) || '4444';
+        const r2 = await fetch(`${API_URL}/api/payments/bind`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId, last4 }),
+        });
+        const p = await r2.json();
+        if (p.mock) { renderPayBlock(); }
+        else if (p.confirmationUrl) { location.href = p.confirmationUrl; }
+        else { alert(p.error || 'Не удалось привязать карту'); }
+      });
+    }
+  } catch (e) {
+    box.innerHTML = '<div class="muted">Сервер недоступен — оплата недоступна</div>';
+  }
+}
+
+// обновлять блок оплаты при открытии профиля
+const _showProfile = show;
+show = function (name) {
+  if (name === 'profile') renderPayBlock();
+  _showProfile(name);
+};
+
+// ---- Админ-панель ----
+let adminToken = localStorage.getItem('sotochka_admin') || '';
+
+function adminHeaders() {
+  return { 'Content-Type': 'application/json', 'x-admin-token': adminToken };
+}
+
+async function loadAdminDrivers() {
+  if (!adminToken) return alert('Введите токен администратора');
+  try {
+    const res = await fetch(API_URL + '/api/admin/drivers', { headers: adminHeaders() });
+    if (!res.ok) {
+      const e = await res.json();
+      return alert(e.error || 'Ошибка загрузки');
+    }
+    renderAdminList(await res.json());
+  } catch (e) {
+    alert('Сервер недоступен');
+  }
+}
+
+function renderAdminList(list) {
+  const box = $('adminList');
+  box.innerHTML = list.length
+    ? list.map((d) => `
+      <div class="card admin-card" data-id="${d.id}" data-online="${d.online ? 1 : 0}">
+        <div class="row" style="justify-content:space-between">
+          <b>${d.name}</b>
+          <span class="badge ${d.busy ? 'busy' : 'free'}">${d.busy ? 'в рейсе' : (d.online ? 'свободен' : 'не на смене')}</span>
+        </div>
+        <input class="admin-input a_name" value="${d.name}" placeholder="Имя">
+        <input class="admin-input a_car" value="${d.car}" placeholder="Машина">
+        <input class="admin-input a_plate" value="${d.plate}" placeholder="Госномер">
+        <input class="admin-input a_lat" value="${d.lat}" placeholder="Широта">
+        <input class="admin-input a_lon" value="${d.lon}" placeholder="Долгота">
+        <div class="muted" style="margin-top:6px">★ ${d.rating} · оценок: ${d.ratingCount}</div>
+        <div class="admin-actions">
+          <button class="btn-primary a_save">Сохранить</button>
+          <button class="btn-ghost a_online">${d.online ? 'Снять с линии' : 'На линию'}</button>
+          <button class="btn-danger a_del">Удалить</button>
+        </div>
+      </div>`).join('')
+    : '<div class="card muted">Список пуст</div>';
+
+  box.querySelectorAll('.admin-card').forEach((card) => {
+    const id = card.dataset.id;
+    card.querySelector('.a_save').addEventListener('click', async () => {
+      const body = {
+        name: card.querySelector('.a_name').value,
+        car: card.querySelector('.a_car').value,
+        plate: card.querySelector('.a_plate').value,
+        lat: Number(card.querySelector('.a_lat').value),
+        lon: Number(card.querySelector('.a_lon').value),
+      };
+      const res = await fetch(`${API_URL}/api/admin/drivers/${id}`, {
+        method: 'PUT', headers: adminHeaders(), body: JSON.stringify(body),
+      });
+      if (!res.ok) return alert('Не удалось сохранить');
+      loadAdminDrivers();
+    });
+    card.querySelector('.a_online').addEventListener('click', async () => {
+      const res = await fetch(`${API_URL}/api/admin/drivers/${id}`, {
+        method: 'PUT', headers: adminHeaders(), body: JSON.stringify({ online: !card.dataset.online ? true : false }),
+      });
+      if (!res.ok) return alert('Не удалось изменить смену');
+      loadAdminDrivers();
+    });
+    card.querySelector('.a_del').addEventListener('click', async () => {
+      if (!confirm('Удалить водителя?')) return;
+      const res = await fetch(`${API_URL}/api/admin/drivers/${id}`, {
+        method: 'DELETE', headers: adminHeaders(),
+      });
+      if (!res.ok) return alert('Не удалось удалить');
+      loadAdminDrivers();
+    });
+  });
+}
+
+$('adminToken').value = adminToken;
+$('adminToken').addEventListener('input', () => {
+  adminToken = $('adminToken').value.trim();
+  localStorage.setItem('sotochka_admin', adminToken);
+});
+$('adminLoad').addEventListener('click', loadAdminDrivers);
+
+function renderStats(s) {
+  const maxDay = Math.max(1, ...Object.values(s.byDay).map((d) => d.orders));
+  const days = Object.entries(s.byDay).map(([k, v]) => {
+    const dd = new Date(k + 'T12:00:00');
+    const label = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][dd.getDay()];
+    return `<div style="margin-top:6px">
+      <div class="stat-row"><span>${label} ${k.slice(5)}</span><span>${v.orders} зак. · ${v.revenue} ₽</span></div>
+      <div class="bar"><i style="width:${Math.round(v.orders / maxDay * 100)}%"></i></div>
+    </div>`;
+  }).join('');
+
+  const driversRows = s.byDriver.map((d) => `
+    <div class="stat-row">
+      <span>${d.name} <small class="muted">${d.car}</small></span>
+      <span>${d.trips} поезд. · ${d.revenue} ₽ ${d.avgStars ? '· ★' + d.avgStars : ''}</span>
+    </div>`).join('');
+
+  $('statBox').innerHTML = `
+    <div class="stat-row"><span>Заказов сегодня</span><b>${s.ordersToday}</b></div>
+    <div class="stat-row"><span>Завершено / отменено сегодня</span><b>${s.doneToday} / ${s.canceledToday}</b></div>
+    <div class="stat-row"><span>Выручка за день</span><b>${s.revenueToday} ₽</b></div>
+    <div class="stat-row"><span>Средний чек сегодня</span><b>${s.avgCheckToday} ₽</b></div>
+    <div class="stat-row"><span>В рейсе сейчас</span><b>${s.activeNow}</b></div>
+    <div class="stat-row"><span>Всего: заказов · завершено · отменено</span><b>${s.ordersTotal} · ${s.doneTotal} · ${s.canceledTotal}</b></div>
+    <div class="stat-row"><span>Выручка всего · средний чек</span><b>${s.revenueAll} ₽ · ${s.avgCheckAll} ₽</b></div>
+    <div class="stat-title">Последние 7 дней</div>${days}
+    <div class="stat-title">Водители</div>${driversRows}`;
+}
+
+async function loadStats() {
+  if (!adminToken) return alert('Введите токен администратора');
+  try {
+    const res = await fetch(API_URL + '/api/admin/stats', { headers: adminHeaders() });
+    if (!res.ok) return alert('Не удалось получить статистику');
+    renderStats(await res.json());
+  } catch (e) {
+    alert('Сервер недоступен');
+  }
+}
+$('statRefresh').addEventListener('click', loadStats);
+$('adminAddBtn').addEventListener('click', async () => {
+  if (!adminToken) return alert('Введите токен администратора');
+  const body = {
+    name: $('na_name').value, car: $('na_car').value, plate: $('na_plate').value,
+    lat: Number($('na_lat').value), lon: Number($('na_lon').value),
+  };
+  const res = await fetch(API_URL + '/api/admin/drivers', {
+    method: 'POST', headers: adminHeaders(), body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const e = await res.json();
+    return alert(e.error || 'Не удалось добавить');
+  }
+  ['na_name', 'na_car', 'na_plate'].forEach((i) => ($(i).value = ''));
+  loadAdminDrivers();
+});
+
+// ---- Обработчики UI ----
+$('tariffs').addEventListener('click', (e) => {
+  const el = e.target.closest('.tariff');
+  if (!el) return;
+  document.querySelectorAll('.tariff').forEach((t) => t.classList.remove('active'));
+  el.classList.add('active');
+  tariff = el.dataset.tariff;
+  updateEstimateLine();
+});
+['from','to'].forEach((which) => {
+  $(which + 'Addr').addEventListener('input', () => {
+    if (which === 'from') fromGeo = null; else toGeo = null;
+    clearTimeout(window['__t' + which]);
+    window['__t' + which] = setTimeout(() => suggestAddress(which), 400);
+  });
+  $(which + 'Addr').addEventListener('blur', () => setTimeout(() => hideSuggest(which), 150));
+});
+$('orderBtn').addEventListener('click', createOrder);
+
+// уточнения поездки — пересчёт цены
+['roundTripChk', 'stopsInput', 'waitInput'].forEach((id) => $(id).addEventListener('change', recalcEstimate));
+
+// прайс-лист
+let priceData = null;
+$('priceListBtn').addEventListener('click', async () => {
+  const box = $('priceListBox');
+  if (!box.classList.contains('hidden')) { box.classList.add('hidden'); return; }
+  if (!priceData) {
+    try {
+      priceData = await fetch(API_URL + '/api/prices').then((r) => r.json());
+    } catch (e) { box.innerHTML = '<div class="muted">Сервер недоступен</div>'; box.classList.remove('hidden'); return; }
+  }
+  const zoneTitle = { city: 'По городу', out: 'Пригород и межгород', industrial: 'Промзоны и посёлки' };
+  const groups = { city: [], out: [], industrial: [] };
+  priceData.destinations.forEach((d) => groups[d.zone].push(d));
+  let html = '';
+  for (const zone of ['city', 'out', 'industrial']) {
+    if (!groups[zone].length) continue;
+    html += `<div style="margin-top:10px"><b>${zoneTitle[zone]}</b></div>`;
+    for (const d of groups[zone]) {
+      const same = d.day === d.night;
+      html += `<div class="row" style="margin-top:4px"><span>${d.name}</span><span>${same ? d.day : d.day + ' / ' + d.night} ₽</span></div>`;
+    }
+  }
+  html += '<div class="muted" style="margin-top:8px">Цена — день / ночь. Поездка с обратом +50%, заезд 30 ₽, ожидание 5 мин бесплатно.</div>';
+  box.innerHTML = html;
+  box.classList.remove('hidden');
+});
+
+// правила при первом запуске
+try {
+  if (!localStorage.getItem('sotochka_rules_v1')) {
+    $('rulesOverlay').classList.remove('hidden');
+  }
+} catch (e) { /* localStorage может быть недоступен */ }
+$('rulesOkBtn').addEventListener('click', () => {
+  try { localStorage.setItem('sotochka_rules_v1', '1'); } catch (e) {}
+  $('rulesOverlay').classList.add('hidden');
+});
+$('geoBtn').addEventListener('click', getGeo);
+$('confirmBtn').addEventListener('click', confirmPickup);
+$('chatSend').addEventListener('click', () => sendChat($('chatInput').value));
+$('chatInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') sendChat($('chatInput').value); });
+document.querySelectorAll('.chip').forEach((c) => c.addEventListener('click', () => sendChat(c.dataset.text)));
+document.querySelectorAll('#stars span').forEach((s) => s.addEventListener('click', () => selectRating(+s.dataset.v)));
+$('rateBtn').addEventListener('click', submitRating);
+$('laterBtn').addEventListener('click', () => { show('order'); loadHistory(); });
+$('cancelBtn').addEventListener('click', cancelTrip);
+document.querySelectorAll('nav button').forEach((btn) => btn.addEventListener('click', () => {
+  document.querySelectorAll('nav button').forEach((b) => b.classList.remove('active'));
+  btn.classList.add('active');
+  show(btn.dataset.screen);
+  if (btn.dataset.screen === 'history') loadHistory();
+}));
+
+// ---- PWA: установка на домашний экран ----
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+
+initVk();
+</script>
+<div id="rulesOverlay" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px">
+  <div class="card" style="max-width:400px;max-height:80vh;overflow:auto">
+    <b style="font-size:18px">🚖 Правила Соточки</b>
+    <div style="margin-top:10px;line-height:1.55">
+      <div>❗ <b>Межгород — только по 100% предоплате.</b></div>
+      <div style="margin-top:8px">🔁 Поездка с обратом — <b>+50%</b> к стоимости.</div>
+      <div>📍 Заезд (каждая точка без ожидания) — <b>30 ₽</b>.</div>
+      <div>⏱ Ожидание — <b>5 минут бесплатно</b>, далее 10 ₽/мин.</div>
+      <div>📦 Доставка — обговаривается индивидуально с водителем.</div>
+      <div style="margin-top:8px">⚠️ Если пассажир отказывается от поездки в процессе или не вышел к машине — <b>оплачивается подача автомобиля</b>.</div>
+      <div>👤 Заказываешь не себе — ответственность на том, кто заказал.</div>
+    </div>
+    <button class="btn-primary" id="rulesOkBtn" style="margin-top:12px;width:100%">Понятно, поехали!</button>
+  </div>
+</div>
+</body>
+</html>
