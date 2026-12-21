@@ -24,7 +24,7 @@ app.use((req, res, next) => {
 });
 
 // Фронтенд раздаётся тем же сервером: один хост и для VK, и для API — CORS не нужен
-app.use(express.static(path.join(__dirname, '..', 'frontend')));
+app.use(express.static(require('fs').existsSync(path.join(__dirname, '..', 'frontend')) ? path.join(__dirname, '..', 'frontend') : __dirname));
 
 // ---------- Данные (mock) ----------
 const DRIVERS_BASE = [
