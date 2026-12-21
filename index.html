@@ -838,12 +838,39 @@ let lastPickupRoute = null, lastPickupKey = '', lastPickupAt = 0;
 // маршрут подачи по реальным дорогам + геометрия для движения машины
 let pickupRoad = null, pickupRoadKey = '', pickupRoadBusy = false;
 
+// ---- Подложка карты: стиль Voyager, при недоступности — авто-переход на OSM ----
+let tileProvider = 'voyager';
+try { tileProvider = localStorage.getItem('sotochka_tiles') || 'voyager'; } catch (e) {}
+
+function tileLayerFor(targetMap, opts) {
+  opts = opts || {};
+  const make = (prov) => prov === 'voyager'
+    ? L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png', {
+        maxZoom: 19, subdomains: 'abcd',
+        attribution: opts.attribution === false ? '' : '© OpenStreetMap · © CARTO',
+      })
+    : L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 19,
+        attribution: opts.attribution === false ? '' : '© OpenStreetMap',
+      });
+  const layer = make(tileProvider);
+  let errs = 0;
+  layer.on('tileerror', () => {
+    errs++;
+    if (errs >= 3 && tileProvider === 'voyager') {
+      tileProvider = 'osm';
+      try { localStorage.setItem('sotochka_tiles', 'osm'); } catch (e) {}
+      targetMap.removeLayer(layer);
+      make('osm').addTo(targetMap);
+    }
+  });
+  return layer;
+}
+
 function ensureMap() {
   if (map) return;
   map = L.map('map', { zoomControl: true }).setView([58.8424, 57.5551], 13);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-    maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap · © CARTO',
-  }).addTo(map);
+  tileLayerFor(map, { attribution: true }).addTo(map);
   // карта России: отлёчить, чтобы увидеть всю страну — тайлы OSM покрывают её целиком
   $('ruMapBtn').addEventListener('click', () => {
     map.setView([61, 75], 3);
@@ -1124,7 +1151,7 @@ function resetCarMarkers() {
 function ensureTripMap() {
   if (tripMap) { setTimeout(() => tripMap.invalidateSize(), 30); return; }
   tripMap = L.map('tripMap', { zoomControl: false, attributionControl: false }).setView([58.8424, 57.5551], 14);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd' }).addTo(tripMap);
+  tileLayerFor(tripMap, { attribution: false }).addTo(tripMap);
 }
 
 // Обновление мини-карты: точки, линии, живая машина
