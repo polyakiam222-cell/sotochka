@@ -15,8 +15,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;
-  // API и тайлы карты всегда из сети
-  if (url.pathname.startsWith('/api/') || url.hostname.includes('tile.openstreetmap.org')) return;
+  // API и всё внешнее (тайлы, OSRM, VK) — всегда из сети
+  if (url.pathname.startsWith('/api/') || url.origin !== self.location.origin) return;
   // главная страница (навигация): сначала сеть, кеш — только при отсутствии сети
   if (e.request.mode === 'navigate' || url.pathname === '/' || url.pathname === '/index.html') {
     e.respondWith(

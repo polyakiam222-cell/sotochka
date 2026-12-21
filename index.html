@@ -55,7 +55,8 @@
   .pulse { width:14px; height:14px; border-radius:50%; background:var(--accent); animation:p 1s infinite alternate; }
   @keyframes p { from{opacity:.3; transform:scale(.8)} to{opacity:1; transform:scale(1.15)} }
   .hidden { display:none !important; }
-  .trip-map { height: 220px; border-radius: 12px; margin-top: 8px; background: #e8eaed; }
+  .trip-map { height: 240px; border-radius: 12px; background: #e8eaed; }
+  .eta-chip { position: absolute; top: 8px; left: 8px; z-index: 1000; background: #fff; border-radius: 20px; padding: 5px 12px; font-size: 13px; font-weight: 600; box-shadow: 0 2px 10px rgba(0,0,0,.25); white-space: nowrap; }
   .trip { display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid #f0f0f0; font-size:15px; gap:8px; }
   .trip:last-child { border-bottom:none; }
   .status-badge { padding:2px 10px; border-radius:8px; font-size:12px; background:#eef0f2; }
@@ -182,7 +183,10 @@
     <div class="card" id="liveMapCard">
       <b>🛰 Машина в реальном времени</b>
       <div class="muted" style="margin-top:2px" id="liveMapHint">Позиция обновляется каждую секунду</div>
-      <div id="tripMap" class="trip-map" style="margin-top:8px"></div>
+      <div style="position:relative;margin-top:8px">
+        <div id="tripMap" class="trip-map"></div>
+        <div class="eta-chip hidden" id="tripEtaChip"></div>
+      </div>
     </div>
 
     <div class="card" id="changeCard">
@@ -620,6 +624,7 @@ async function pollTrip() {
   if (!currentOrder) return;
   const res = await fetch(API_URL + '/api/orders/' + currentOrder.id);
   currentOrder = await res.json();
+  if (currentOrder.status === 'search' || currentOrder.status === 'arrived') await ensurePickupRoad(currentOrder);
   renderTrip();
   if (map && !$('screen-map').classList.contains('hidden')) renderMap();
   updateTripMiniMap();
@@ -810,13 +815,14 @@ let lastPhase = '', lastTripPhase = '';
 let tripMap = null, tripMapLayers = [];
 let mePos = null, geoTimer = null, geoWatchId = null;
 let lastPickupRoute = null, lastPickupKey = '', lastPickupAt = 0;
+// маршрут подачи по реальным дорогам + геометрия для движения машины
+let pickupRoad = null, pickupRoadKey = '', pickupRoadBusy = false;
 
 function ensureMap() {
   if (map) return;
   map = L.map('map', { zoomControl: true }).setView([58.8424, 57.5551], 13);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19,
-    attribution: '© OpenStreetMap',
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap · © CARTO',
   }).addTo(map);
   // карта России: отлёчить, чтобы увидеть всю страну — тайлы OSM покрывают её целиком
   $('ruMapBtn').addEventListener('click', () => {
@@ -840,6 +846,12 @@ function addMarker(lat, lon, color, label, iconHtml) {
 function addPolyline(coords, style) {
   const p = L.polyline(coords, style).addTo(map);
   mapLayers.push(p);
+}
+
+// Маршрут в стиле Яндекса: белая обводка + цветная линия
+function addCasedPolyline(coords, color, opts) {
+  addPolyline(coords, { color: '#ffffff', weight: 9, opacity: .95, lineCap: 'round', lineJoin: 'round' });
+  addPolyline(coords, Object.assign({ color, weight: 5, opacity: .95, lineCap: 'round', lineJoin: 'round' }, opts || {}));
 }
 
 // Расстояние в метрах или километрах: 850 м / 12,4 км
@@ -901,23 +913,106 @@ async function fetchTripAlts(a, b) {
 // Инфо о последнем маршруте для подписей
 let legPickupInfo = null, legTripInfo = null;
 
+// Расстояние между точками (км) и точка на пути по накопленной дистанции
+function distKmLL(a, b) {
+  const R = 6371, dLat = (b.lat - a.lat) * Math.PI / 180, dLon = (b.lon - a.lon) * Math.PI / 180;
+  const la = a.lat * Math.PI / 180, lb = b.lat * Math.PI / 180;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(la) * Math.cos(lb) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+function pointAt(path, f) {
+  if (!path || path.length < 2) return path && path.length === 1 ? path[0] : null;
+  const P = path.map((p) => Array.isArray(p) ? { lat: p[0], lon: p[1] } : p);
+  if (f <= 0) return P[0];
+  if (f >= 1) return P[P.length - 1];
+  const cum = [0];
+  for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + distKmLL(P[i - 1], P[i]));
+  const total = cum[cum.length - 1];
+  if (total === 0) return P[P.length - 1];
+  const target = f * total;
+  for (let i = 1; i < cum.length; i++) {
+    if (cum[i] >= target) {
+      const seg = cum[i] - cum[i - 1];
+      const k = seg === 0 ? 0 : (target - cum[i - 1]) / seg;
+      return { lat: P[i - 1].lat + (P[i].lat - P[i - 1].lat) * k, lon: P[i - 1].lon + (P[i].lon - P[i - 1].lon) * k };
+    }
+  }
+  return P[P.length - 1];
+}
+
+function ptOf(p) { return Array.isArray(p) ? { lat: p[0], lon: p[1] } : { lat: p.lat, lon: p.lon }; }
+
+// Маршрут подачи по дорогам: тянем один раз на заказ, по прогрессу ставим машину
+async function ensurePickupRoad(o) {
+  if (!o.pickupPath || o.pickupPath.length < 2) return;
+  const a = ptOf(o.pickupPath[0]);
+  const key = o.id + ':' + a.lat.toFixed(5) + ',' + a.lon.toFixed(5);
+  if (key === pickupRoadKey) return;
+  if (pickupRoadBusy) return;
+  pickupRoadKey = key; pickupRoadBusy = true;
+  try { pickupRoad = await fetchRoute(a, { lat: o.from.lat, lon: o.from.lon }); }
+  finally { pickupRoadBusy = false; }
+}
+
+// Позиция машины: в пути — по фактическому маршруту, подача — по дороге
+function liveCarPos(o) {
+  const dpos = carPos(o);
+  if (!dpos) return null;
+  if ((o.status === 'search' || o.status === 'arrived') && pickupRoad && pickupRoad.coords && pickupRoad.coords.length > 1) {
+    let p = o.pickupProgress;
+    if (p == null && dpos && o.from && o.pickupDistanceKm) p = 1 - distKmLL(dpos, o.from) / o.pickupDistanceKm;
+    return pointAt(pickupRoad.coords, Math.max(0, Math.min(1, p || 0)));
+  }
+  return dpos;
+}
+
+// Маршрут выбранной поездки из данных сервера
+function chosenTripRoute(o) {
+  if (!o.tripRoutes || !o.tripRoutes.length) return null;
+  return o.tripRoutes[Math.min(o.tripRouteIdx || 0, o.tripRoutes.length - 1)] || null;
+}
+
 // Позиция машины из состояния заказа
 function carPos(o) {
   return o ? (o.driverPos || (o.driver ? { lat: o.driver.lat, lon: o.driver.lon } : null)) : null;
+}
+
+// Такси вид сверху: корпус с шашечками, поворот по курсу движения
+function carIconHtml(heading) {
+  return '<svg width="36" height="36" viewBox="0 0 36 36">' +
+    '<ellipse cx="18" cy="18" rx="13" ry="13" fill="rgba(0,0,0,.14)"/>' +
+    '<g transform="translate(18 18) rotate(' + (heading || 0) + ')">' +
+    '<rect x="-6.5" y="-10.5" width="13" height="21" rx="5" fill="#ff7a00" stroke="#c55f00"/>' +
+    '<rect x="-4.8" y="-7" width="9.6" height="4.6" rx="1.6" fill="#3a3a3a"/>' +
+    '<rect x="-4.8" y="2.6" width="9.6" height="4.2" rx="1.6" fill="#3a3a3a"/>' +
+    '<rect x="-5.4" y="-1.6" width="10.8" height="2.4" rx="1" fill="#ffffff" opacity=".9"/>' +
+    '</g></svg>';
+}
+
+function headingDeg(a, b) {
+  const dx = (b.lon - a.lon) * Math.cos((a.lat + b.lat) * Math.PI / 360);
+  const dy = b.lat - a.lat;
+  if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return 0;
+  return (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
 }
 
 // Плавное движение метки машины между опросами сервера (интерполяция 1 с)
 function animateCar(st, lat, lon, label) {
   if (!st.marker) {
     st.marker = L.marker([lat, lon], {
-      icon: L.divIcon({ html: '🚕', className: 'car-icon', iconSize: [28, 28] }),
+      icon: L.divIcon({ html: carIconHtml(0), className: 'car-icon', iconSize: [36, 36] }),
       zIndexOffset: 500,
     }).bindTooltip(label || 'Водитель');
     st.shown = { lat, lon };
     return st.marker;
   }
   if (label) st.marker.setTooltipContent(label);
-  const fromPos = st.shown || { lat, lon };
+  const prev = st.shown || { lat, lon };
+  const moved = distKmLL(prev, { lat, lon });
+  if (moved > 0.00002) st.heading = headingDeg(prev, { lat, lon });
+  st.marker.setIcon(L.divIcon({ html: carIconHtml(st.heading || 0), className: 'car-icon', iconSize: [36, 36] }));
+  const fromPos = prev;
   if (st.anim) cancelAnimationFrame(st.anim);
   st.shown = { lat, lon };
   const la0 = fromPos.lat, lo0 = fromPos.lon;
@@ -935,8 +1030,9 @@ function resetCarMarkers() {
   [carAnimMain, carAnimTrip].forEach((st) => {
     if (st.anim) cancelAnimationFrame(st.anim);
     if (st.marker) { try { st.marker.remove(); } catch (e) {} }
-    st.marker = null; st.shown = null; st.anim = null; st.t0 = 0;
+    st.marker = null; st.shown = null; st.anim = null; st.t0 = 0; st.heading = 0;
   });
+  pickupRoad = null; pickupRoadKey = ''; pickupRoadBusy = false;
   lastPhase = ''; lastTripPhase = '';
   lastPickupRoute = null; lastPickupKey = ''; lastPickupAt = 0;
 }
@@ -945,7 +1041,7 @@ function resetCarMarkers() {
 function ensureTripMap() {
   if (tripMap) { setTimeout(() => tripMap.invalidateSize(), 30); return; }
   tripMap = L.map('tripMap', { zoomControl: false, attributionControl: false }).setView([58.8424, 57.5551], 14);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(tripMap);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd' }).addTo(tripMap);
 }
 
 // Обновление мини-карты: точки, линии, живая машина
@@ -962,13 +1058,30 @@ function updateTripMiniMap() {
   if (o.from) dot(o.from.lat, o.from.lon, '#ff7a00', 'Откуда');
   if (o.to) dot(o.to.lat, o.to.lon, '#2e7d32', 'Куда');
   if (mePos) dot(mePos.lat, mePos.lon, '#1976d2', 'Вы здесь');
-  if (o.from && o.to) line([[o.from.lat, o.from.lon], [o.to.lat, o.to.lon]], { color: '#ff7a00', weight: 4, opacity: .75 });
+  const mline = (coords, color, w) => {
+    line(coords, { color: '#ffffff', weight: w + 3, opacity: .95, lineCap: 'round', lineJoin: 'round' });
+    line(coords, { color, weight: w, opacity: .95, lineCap: 'round', lineJoin: 'round' });
+  };
+  const tripR = chosenTripRoute(o);
+  if (tripR && tripR.coords && tripR.coords.length > 1) mline(tripR.coords, '#ff7a00', 4);
+  else if (o.from && o.to) line([[o.from.lat, o.from.lon], [o.to.lat, o.to.lon]], { color: '#ff7a00', weight: 4, opacity: .75 });
   const dpos = carPos(o);
-  if (dpos && o.from && o.status !== 'driving') line([[dpos.lat, dpos.lon], [o.from.lat, o.from.lon]], { color: '#ffb26b', weight: 4, dashArray: '6 8' });
-  if (dpos) {
-    const m = animateCar(carAnimTrip, dpos.lat, dpos.lon, 'Водитель: ' + (o.driver ? o.driver.name : ''));
+  const cpos = liveCarPos(o);
+  if (cpos && o.from && o.status !== 'driving') {
+    if (pickupRoad && pickupRoad.coords) line(pickupRoad.coords, { color: '#ffb26b', weight: 4, dashArray: '1 9' });
+    else line([[cpos.lat, cpos.lon], [o.from.lat, o.from.lon]], { color: '#ffb26b', weight: 4, dashArray: '6 8' });
+  }
+  if (cpos) {
+    const m = animateCar(carAnimTrip, cpos.lat, cpos.lon, 'Водитель: ' + (o.driver ? o.driver.name : ''));
     m.addTo(tripMap);
-    if (!tripMap.getBounds().contains(m.getLatLng())) tripMap.panTo(m.getLatLng(), { animate: true });
+    tripMap.panTo(m.getLatLng(), { animate: true, duration: .8 });
+  }
+  const chip = $('tripEtaChip');
+  if (chip) {
+    chip.classList.remove('hidden');
+    if (o.status === 'arrived') chip.textContent = '🚕 Водитель на месте';
+    else if (o.status === 'driving') chip.textContent = 'Приедете в ' + fmtArrive(o.etaMin || 1) + ' · ' + fmtDist(o.distanceKm);
+    else chip.textContent = '🚕 Подача ~' + (o.etaMin || 1) + ' мин';
   }
   if (o.status !== lastTripPhase) {
     lastTripPhase = o.status;
@@ -1026,6 +1139,12 @@ async function renderMap() {
   if (mePos) addMarker(mePos.lat, mePos.lon, '#1976d2', 'Вы здесь');
 
     if (dpos && fromGeo && currentOrder.status !== 'driving') {
+    if (pickupRoad && pickupRoad.coords && pickupRoad.coords.length > 1) {
+      addPolyline(pickupRoad.coords, { color: '#ffffff', weight: 9, opacity: .95, lineCap: 'round', lineJoin: 'round' });
+      const rl = addPolyline(pickupRoad.coords, { color: '#ffb26b', weight: 5, opacity: .9, dashArray: '1 9', lineCap: 'round', lineJoin: 'round' });
+      rl.bindTooltip(`До пассажира: ${fmtDist((pickupRoad.distM || 0) / 1000)} · ${Math.max(1, Math.round((pickupRoad.durS || 0) / 60))} мин`, { sticky: true });
+      legPickupInfo = { distM: pickupRoad.distM, durS: pickupRoad.durS };
+    } else {
     const nowMs = Date.now();
     const qKey = [dpos.lat.toFixed(4), dpos.lon.toFixed(4), fromGeo.lat.toFixed(5), fromGeo.lon.toFixed(5)].join(',');
     let leg = (lastPickupKey === qKey) ? lastPickupRoute : null;
@@ -1042,6 +1161,7 @@ async function renderMap() {
       legPickupInfo = { distM: leg.distM, durS: leg.durS };
       line.bindTooltip(`До пассажира: ${fmtDist(leg.distM / 1000)} · ${Math.max(1, Math.round(leg.durS / 60))} мин`, { sticky: true });
     }
+    }
   }
   if (fromGeo && toGeo) {
     const alts = currentOrder ? await fetchTripAlts(fromGeo, toGeo) : await fetchRoute(fromGeo, toGeo).then((r) => r ? [r] : []);
@@ -1056,7 +1176,7 @@ async function renderMap() {
         }
       });
     }
-    addPolyline(main.coords, { color: '#ff7a00', weight: 5, opacity: .85 });
+    addCasedPolyline(main.coords, '#ff7a00');
     const mins = Math.max(1, Math.round((main.durS || currentOrder.minutes * 60 || 0) / 60));
     const km = main.distM != null ? main.distM / 1000 : (estimates[tariff] ? estimates[tariff].distanceKm : currentOrder.distanceKm);
     $('mapInfo').textContent = `Маршрут: ${fmtDist(km)} · ~${mins} мин · приедете в ${fmtArrive(mins)}`;
@@ -1071,7 +1191,8 @@ async function renderMap() {
     if (dpos) bounds.extend([dpos.lat, dpos.lon]);
     map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
   }
-  if (carAnimMain.marker && !map.getBounds().contains(carAnimMain.marker.getLatLng())) {
+  const cpos = liveCarPos(currentOrder);
+  if (carAnimMain.marker && cpos && !map.getBounds().contains([cpos.lat, cpos.lon])) {
     map.panTo(carAnimMain.marker.getLatLng(), { animate: true });
   }
   setTimeout(() => map.invalidateSize(), 50);
