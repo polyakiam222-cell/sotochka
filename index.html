@@ -348,6 +348,22 @@
   <button data-screen="admin">Админ</button>
 </nav>
 
+<div id="rulesOverlay" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px">
+  <div class="card" style="max-width:400px;max-height:80vh;overflow:auto">
+    <b style="font-size:18px">🚖 Правила Соточки</b>
+    <div style="margin-top:10px;line-height:1.55">
+      <div>❗ <b>Межгород — только по 100% предоплате.</b></div>
+      <div style="margin-top:8px">🔁 Поездка с обратом — <b>+50%</b> к стоимости.</div>
+      <div>📍 Заезд (каждая точка без ожидания) — <b>30 ₽</b>.</div>
+      <div>⏱ Ожидание — <b>5 минут бесплатно</b>, далее 10 ₽/мин.</div>
+      <div>📦 Доставка — обговаривается индивидуально с водителем.</div>
+      <div style="margin-top:8px">⚠️ Если пассажир отказывается от поездки в процессе или не вышел к машине — <b>оплачивается подача автомобиля</b>.</div>
+      <div>👤 Заказываешь не себе — ответственность на том, кто заказал.</div>
+    </div>
+    <button class="btn-primary" id="rulesOkBtn" style="margin-top:12px;width:100%">Понятно, поехали!</button>
+  </div>
+</div>
+
 <script>
 // Адрес бэкенда: задаётся в config.js (пустая строка = тот же хост)
 const API_URL = window.SOTOCHKA_API || '';
@@ -365,7 +381,7 @@ let fromGeo = null;          // {lat, lon, address}
 let toGeo = null;
 
 const $ = (id) => document.getElementById(id);
-const show = (name) => {
+let show = (name) => {
   ['order','trip','map','history','profile','admin'].forEach((s) =>
     $('screen-' + s).classList.toggle('hidden', s !== name));
   hideSuggest('from'); hideSuggest('to');
@@ -1399,20 +1415,6 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 
 initVk();
 </script>
-<div id="rulesOverlay" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px">
-  <div class="card" style="max-width:400px;max-height:80vh;overflow:auto">
-    <b style="font-size:18px">🚖 Правила Соточки</b>
-    <div style="margin-top:10px;line-height:1.55">
-      <div>❗ <b>Межгород — только по 100% предоплате.</b></div>
-      <div style="margin-top:8px">🔁 Поездка с обратом — <b>+50%</b> к стоимости.</div>
-      <div>📍 Заезд (каждая точка без ожидания) — <b>30 ₽</b>.</div>
-      <div>⏱ Ожидание — <b>5 минут бесплатно</b>, далее 10 ₽/мин.</div>
-      <div>📦 Доставка — обговаривается индивидуально с водителем.</div>
-      <div style="margin-top:8px">⚠️ Если пассажир отказывается от поездки в процессе или не вышел к машине — <b>оплачивается подача автомобиля</b>.</div>
-      <div>👤 Заказываешь не себе — ответственность на том, кто заказал.</div>
-    </div>
-    <button class="btn-primary" id="rulesOkBtn" style="margin-top:12px;width:100%">Понятно, поехали!</button>
-  </div>
-</div>
+
 </body>
 </html>
