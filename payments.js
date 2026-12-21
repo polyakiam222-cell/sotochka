@@ -11,7 +11,32 @@ const crypto = require('crypto');
 const YOOKASSA_API = 'https://api.yookassa.ru/v3';
 const shopId = process.env.YOOKASSA_SHOP_ID || '';
 const secret = process.env.YOOKASSA_SECRET || '';
-const isLive = Boolean(shopId && secret);
+
+// Ключи можно задать и в рантайме — из админ-панели (хранятся в data/settings.json)
+let runtime = null;
+
+function creds() {
+  if (runtime && runtime.shopId && runtime.secret) return runtime;
+  if (shopId && secret) return { shopId, secret };
+  return null;
+}
+
+function isLiveNow() { return Boolean(creds()); }
+
+function configure(cfg) {
+  runtime = (cfg && cfg.shopId && cfg.secret)
+    ? { shopId: String(cfg.shopId).trim(), secret: String(cfg.secret).trim() }
+    : null;
+}
+
+function status() {
+  const c = creds();
+  return {
+    mode: c ? 'live' : 'mock',
+    shopId: c ? c.shopId : '',
+    source: !c ? '' : (runtime && c === runtime ? 'admin' : 'env'),
+  };
+}
 
 /**
  * Создаёт платёж. Возвращает { id, status, confirmationUrl, paymentMethodId, mock }.
@@ -19,7 +44,7 @@ const isLive = Boolean(shopId && secret);
  * paymentMethodId — списать по ранее сохранённому методу.
  */
 async function createPayment({ amount, description, saveCard, paymentMethodId, metadata }) {
-  if (!isLive) {
+  if (!isLiveNow()) {
     return { id: 'mock-' + crypto.randomBytes(8).toString('hex'), status: 'pending', confirmationUrl: null, mock: true };
   }
   const body = {
@@ -36,7 +61,7 @@ async function createPayment({ amount, description, saveCard, paymentMethodId, m
     headers: {
       'Content-Type': 'application/json',
       'Idempotence-Key': crypto.randomUUID(),
-      Authorization: 'Basic ' + Buffer.from(shopId + ':' + secret).toString('base64'),
+      Authorization: 'Basic ' + Buffer.from(creds().shopId + ':' + creds().secret).toString('base64'),
     },
     body: JSON.stringify(body),
   });
@@ -71,7 +96,7 @@ function applyNotification(object) {
  * зарегистрированные адресаты выплат); без него живой режим честно отклоняется.
  */
 async function createPayout({ amount, description, metadata }) {
-  if (!isLive) {
+  if (!isLiveNow()) {
     return { id: 'mockpayout-' + crypto.randomBytes(8).toString('hex'), status: 'succeeded', mock: true };
   }
   // ЮKassa payouts: POST /v3/payouts с зарегистрированным payout_destination_id.
@@ -86,7 +111,7 @@ async function createPayout({ amount, description, metadata }) {
     headers: {
       'Content-Type': 'application/json',
       'Idempotence-Key': crypto.randomUUID(),
-      Authorization: 'Basic ' + Buffer.from(shopId + ':' + secret).toString('base64'),
+      Authorization: 'Basic ' + Buffer.from(creds().shopId + ':' + creds().secret).toString('base64'),
     },
     body: JSON.stringify(body),
   });
@@ -97,4 +122,4 @@ async function createPayout({ amount, description, metadata }) {
   return { id: data.id, status: data.status, mock: false };
 }
 
-module.exports = { createPayment, createPayout, applyNotification, isLive };
+module.exports = { createPayment, createPayout, applyNotification, isLiveNow, configure, status };

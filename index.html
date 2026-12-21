@@ -120,8 +120,6 @@
     <div class="card">
       <div class="tariffs" id="tariffs">
         <div class="tariff active" data-tariff="economy"><b>Эконом</b><small>—</small></div>
-        <div class="tariff" data-tariff="comfort"><b>Комфорт</b><small>—</small></div>
-        <div class="tariff" data-tariff="kids"><b>Детский</b><small>—</small></div>
       </div>
       <div class="row" style="margin-top:12px; justify-content:space-between">
         <span class="muted" id="estDetail">Укажите адрес назначения</span>
@@ -313,6 +311,13 @@
         <b>Карта для выплат</b>
         <div id="drCardBody" style="margin-top:6px"></div>
       </div>
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <b>История поездок</b>
+          <button id="drHistBtn" style="width:auto;padding:8px 14px;font-size:13px">Обновить</button>
+        </div>
+        <div id="drHistory" class="muted" style="margin-top:6px">Пока пусто</div>
+      </div>
     </div>
   </section>
 
@@ -334,6 +339,18 @@
         <button id="statRefresh" style="width:auto; padding:8px 14px; font-size:13px">Обновить</button>
       </div>
       <div id="statBox" class="muted" style="margin-top:8px">Нажмите «Обновить» (нужен токен выше)</div>
+    </div>
+
+    <div class="card">
+      <b>Оплата: ключи ЮKassa</b>
+      <input id="payShopId" class="admin-input" placeholder="Shop ID из личного кабинета ЮKassa" autocomplete="off">
+      <input id="paySecret" class="admin-input" type="password" placeholder="Секретный ключ ЮKassa" autocomplete="new-password">
+      <div class="admin-actions">
+        <button class="btn-primary" id="payKeysSave">Сохранить ключи</button>
+        <button id="payKeysClear">Сбросить (демо-режим)</button>
+        <button id="payStatusBtn" style="width:auto;padding:8px 14px;font-size:13px">Статус</button>
+      </div>
+      <div class="muted" id="payStatusMsg">Ключи не заданы — работает демо-режим: оплата имитируется. Зададите ключи — пойдут реальные списания через ЮKassa, а карту подтвердит страница ЮKassa.</div>
     </div>
 
     <div class="card">
@@ -499,9 +516,10 @@ async function geocodeOrGeo(which) {
 // ---- Оценка стоимости ----
 async function recalcEstimate() {
   if (!fromGeo || !toGeo) return;
-  const tList = ['economy','comfort','kids'];
+  const tList = ['economy'];
   try {
     const q = `fromLat=${fromGeo.lat}&fromLon=${fromGeo.lon}&toLat=${toGeo.lat}&toLon=${toGeo.lon}&localHour=${new Date().getHours()}`
+      + `&fromAddr=${encodeURIComponent($('fromAddr').value.trim())}&toAddr=${encodeURIComponent($('toAddr').value.trim())}`
       + `&roundTrip=${$('roundTripChk').checked ? 1 : 0}&stops=${+$('stopsInput').value || 0}&waitingMin=${+$('waitInput').value || 0}`;
     const results = await Promise.all(tList.map((t) =>
       fetch(`${API_URL}/api/estimate?${q}&tariff=${t}`).then((r) => r.json())));
@@ -598,6 +616,8 @@ async function createOrder() {
     userName: me ? me.name : 'Гость',
     from: f,
     to: t,
+    fromAddr: $('fromAddr').value.trim(),
+    toAddr: $('toAddr').value.trim(),
     tariff,
     paymentMethod: payMethod,
     localHour: new Date().getHours(),
@@ -828,6 +848,8 @@ function ensureMap() {
   $('ruMapBtn').addEventListener('click', () => {
     map.setView([61, 75], 3);
   });
+  map.on('moveend', loadMapDetails);
+  map.on('zoomend', loadMapDetails);
 }
 
 function clearMapLayers() {
@@ -1026,6 +1048,67 @@ function animateCar(st, lat, lon, label) {
   return st.marker;
 }
 
+// Слой деталей «как в 2ГИС»: светофоры и контуры домов из OpenStreetMap
+let detailLayers = [];
+const detailCache = new Set();
+let detailBusy = false, detailAbort = null, detailLastAt = 0;
+
+async function loadMapDetails() {
+  if (!map || detailBusy) return;
+  const z = map.getZoom();
+  const wantLights = z >= 14, wantBuildings = z >= 15;
+  if (!wantLights && !wantBuildings) return;
+  const b = map.getBounds();
+  const key = z + ':' + b.toBBoxString();
+  if (detailCache.has(key)) return;
+  if (Date.now() - detailLastAt < 2500) return;
+  detailLastAt = Date.now();
+  detailCache.add(key);
+  if (detailCache.size > 40) detailCache.clear();
+  detailBusy = true;
+  try {
+    const pad = 0.004;
+    const bb = [b.getSouth() - pad, b.getWest() - pad, b.getNorth() + pad, b.getEast() + pad]
+      .map((v) => v.toFixed(5)).join(',');
+    const qLights = wantLights ? `node[highway=traffic_signals](${bb});` : '';
+    const qBuild = wantBuildings ? `way[building](${bb});` : '';
+    const query = `[out:json][timeout:12];${qLights}${qBuild}out geom;`;
+    const eps = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter',
+      'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+    ];
+    if (detailAbort) detailAbort.abort();
+    detailAbort = new AbortController();
+    let data = null;
+    for (const ep of eps) {
+      try {
+        const res = await fetch(ep + '?data=' + encodeURIComponent(query), { signal: detailAbort.signal });
+        const j = await res.json();
+        if (j && Array.isArray(j.elements)) { data = j; break; }
+      } catch (err) { if (err.name === 'AbortError') throw err; /* пробуем следующее зеркало */ }
+    }
+    if (!data) return;
+    (data.elements || []).forEach((el) => {
+      if (el.type === 'node') {
+        detailLayers.push(
+          L.circleMarker([el.lat, el.lon], { radius: 3.5, color: '#ffffff', weight: 1.5, fillColor: '#2e7d32', fillOpacity: 1 })
+            .addTo(map).bindTooltip('Светофор')
+        );
+      } else if (el.type === 'way' && el.geometry && el.geometry.length > 2) {
+        detailLayers.push(
+          L.polygon(el.geometry.map((g) => [g.lat, g.lon]), {
+            color: '#cfc9bd', weight: 1, fillColor: '#e7e2d8', fillOpacity: .8,
+          }).addTo(map)
+        );
+      }
+    });
+  } catch (e) {
+    if (e && e.name !== 'AbortError') { /* Overpass недоступен — детали просто не рисуются */ }
+  }
+  detailBusy = false;
+}
+
 function resetCarMarkers() {
   [carAnimMain, carAnimTrip].forEach((st) => {
     if (st.anim) cancelAnimationFrame(st.anim);
@@ -1196,6 +1279,7 @@ async function renderMap() {
     map.panTo(carAnimMain.marker.getLatLng(), { animate: true });
   }
   setTimeout(() => map.invalidateSize(), 50);
+  loadMapDetails();
 }
 
 // ---- Водитель ----
@@ -1465,6 +1549,34 @@ show = function (name) {
   _showProfile(name);
 };
 
+// История поездок водителя
+async function loadDriverHistory() {
+  if (!driverToken) return;
+  const box = $('drHistory');
+  try {
+    const res = await fetch(API_URL + '/api/driver/orders', { headers: DRIVER_HEADERS() });
+    const data = await res.json();
+    const list = (data.orders || []);
+    if (!list.length) { box.innerHTML = 'Пока пусто'; return; }
+    const ST = { done: '✅ завершена', canceled: '✖ отменена', search: '⏳ поиск', arrived: '⏳ на месте', driving: '🚕 в пути' };
+    box.innerHTML = list.map((o) => `
+      <div style="border-top:1px solid #eee;padding:7px 0">
+        <div class="row" style="justify-content:space-between"><span class="muted">${(o.createdAt || '').slice(0, 10)} · ${o.id}</span><b>${o.price} ₽</b></div>
+        <div class="muted" style="font-size:13px">${o.fromAddr || '—'} → ${o.toAddr || '—'}</div>
+        <div class="row" style="justify-content:space-between;font-size:13px"><span>${ST[o.status] || o.status}${o.roundTrip ? ' · обратно' : ''}${o.paid ? ' · оплачено' : ''}</span><span>${o.rating ? '★ ' + o.rating.value : ''}</span></div>
+      </div>`).join('');
+  } catch (e) {
+    box.innerHTML = 'Сервер недоступен';
+  }
+}
+$('drHistBtn').addEventListener('click', loadDriverHistory);
+
+const _showDriverHist = show;
+show = function (name) {
+  if (name === 'driver') loadDriverHistory();
+  _showDriverHist(name);
+};
+
 // ---- Админ-панель ----
 let adminToken = localStorage.getItem('sotochka_admin') || '';
 
@@ -1590,6 +1702,41 @@ async function loadStats() {
   }
 }
 $('statRefresh').addEventListener('click', loadStats);
+
+// Ключи ЮKassa в админке
+async function payStatus() {
+  try {
+    const res = await fetch(API_URL + '/api/admin/payments', { headers: adminHeaders() });
+    const p = await res.json();
+    if (!res.ok) { $('payStatusMsg').textContent = p.error || 'Нужен токен администратора выше'; return; }
+    $('payStatusMsg').textContent = p.mode === 'live'
+      ? `Реальный режим: ключи действуют (Shop ID ${p.shopId}, источник: ${p.source === 'env' ? 'переменные окружения' : 'админ-панель'}). Вебхук в ЮKassa: ${location.origin}/api/payments/notify`
+      : 'Демо-режим: оплата имитируется. Ключи не заданы.';
+  } catch (e) {
+    $('payStatusMsg').textContent = 'Сервер недоступен';
+  }
+}
+$('payStatusBtn').addEventListener('click', payStatus);
+$('payKeysSave').addEventListener('click', async () => {
+  try {
+    const res = await fetch(API_URL + '/api/admin/payments', {
+      method: 'POST', headers: adminHeaders(),
+      body: JSON.stringify({ shopId: $('payShopId').value.trim(), secret: $('paySecret').value.trim() }),
+    });
+    const p = await res.json();
+    if (!res.ok) { $('payStatusMsg').textContent = p.error || 'Не удалось сохранить'; return; }
+    $('paySecret').value = '';
+    payStatus();
+  } catch (e) { $('payStatusMsg').textContent = 'Сервер недоступен'; }
+});
+$('payKeysClear').addEventListener('click', async () => {
+  try {
+    const res = await fetch(API_URL + '/api/admin/payments', { method: 'DELETE', headers: adminHeaders() });
+    if (res.ok) payStatus();
+    else { const p = await res.json(); $('payStatusMsg').textContent = p.error || 'Не удалось сбросить'; }
+  } catch (e) { $('payStatusMsg').textContent = 'Сервер недоступен'; }
+});
+$('adminLoad').addEventListener('click', () => setTimeout(payStatus, 300));
 $('adminAddBtn').addEventListener('click', async () => {
   if (!adminToken) return alert('Введите токен администратора');
   const body = {
@@ -1691,6 +1838,7 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
 }
 
 initVk();
+getGeo(); // запросить геолокацию сразу при открытии приложения
 </script>
 
 </body>

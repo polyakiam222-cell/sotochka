@@ -68,6 +68,10 @@ const saveOrders = () => store.save('orders', [...orders.values()].slice(-500).m
 // Привязанные карты: { [userId]: { paymentMethodId, card: { brand, last4 } } }
 const users = store.load('users', {});
 const saveUsers = () => store.save('users', users);
+
+const settings = store.load('settings', {});
+const saveSettings = () => store.save('settings', settings);
+if (settings.yookassa) payments.configure(settings.yookassa);
 let orderSeq = 1;
 // продолжаем нумерацию заказов после перезапуска — иначе новый заказ перезапишет старый
 if (orders.size) {
@@ -405,7 +409,8 @@ app.get('/api/estimate', async (req, res) => {
   const night = isNightHour(hour);
 
   const est = prices.computePrice({
-    toAddr, km, hour,
+    toAddr: toAddr || (to && to.address) || '',
+    km, hour,
     roundTrip: req.query.roundTrip === '1' || req.query.roundTrip === 'true',
     stops: req.query.stops,
     waitingMin: req.query.waitingMin,
@@ -495,7 +500,8 @@ app.post('/api/orders', async (req, res) => {
   const night = isNightHour(hour);
 
   const pricing = prices.computePrice({
-    toAddr, km, hour,
+    toAddr: toAddr || (to && to.address) || (toPoint && toPoint.address) || '',
+    km, hour,
     roundTrip: req.body.roundTrip,
     stops: req.body.stops,
     waitingMin: req.body.waitingMin,
@@ -915,6 +921,21 @@ app.get('/api/driver/history', driverAuth, (req, res) => {
 });
 
 // Карта для выплат (демо: бренд + последние 4 цифры)
+// История поездок этого водителя
+app.get('/api/driver/orders', driverAuth, (req, res) => {
+  const list = [...orders.values()]
+    .filter((o) => o.driver && o.driver.id === req.driver.id)
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, 60)
+    .map((o) => ({
+      id: o.id, status: o.status, fromAddr: o.fromAddr, toAddr: o.toAddr || o.destination || '',
+      price: o.price, tariff: o.tariff, roundTrip: !!o.roundTrip, stops: o.stops || 0,
+      paid: !!o.paid, paymentMethod: o.paymentMethod || 'card', rating: o.rating || null,
+      userName: o.userName || '', createdAt: o.createdAt,
+    }));
+  res.json({ orders: list });
+});
+
 app.get('/api/driver/payout-card', driverAuth, (req, res) => {
   res.json(req.driver.payoutCard || null);
 });
@@ -972,6 +993,29 @@ function requireAdmin(req, res, next) {
 }
 
 const ACTIVE_STATUSES = ['search', 'arrived', 'driving'];
+
+// Ключи ЮKassa: статус, запись и сброс (секрет не возвращается)
+app.get('/api/admin/payments', requireAdmin, (req, res) => {
+  res.json(payments.status());
+});
+
+app.post('/api/admin/payments', requireAdmin, (req, res) => {
+  const b = req.body || {};
+  const shopId = String(b.shopId || '').trim();
+  const secret = String(b.secret || '').trim();
+  if (!shopId || !secret) return res.status(400).json({ error: 'Нужны оба ключа: Shop ID и секретный ключ' });
+  settings.yookassa = { shopId, secret };
+  saveSettings();
+  payments.configure(settings.yookassa);
+  res.json(payments.status());
+});
+
+app.delete('/api/admin/payments', requireAdmin, (req, res) => {
+  delete settings.yookassa;
+  saveSettings();
+  payments.configure(null);
+  res.json(payments.status());
+});
 
 app.get('/api/admin/drivers', requireAdmin, (req, res) => {
   const busyIds = new Set(
