@@ -55,6 +55,7 @@
   .pulse { width:14px; height:14px; border-radius:50%; background:var(--accent); animation:p 1s infinite alternate; }
   @keyframes p { from{opacity:.3; transform:scale(.8)} to{opacity:1; transform:scale(1.15)} }
   .hidden { display:none !important; }
+  .trip-map { height: 220px; border-radius: 12px; margin-top: 8px; background: #e8eaed; }
   .trip { display:flex; justify-content:space-between; padding:10px 0; border-bottom:1px solid #f0f0f0; font-size:15px; gap:8px; }
   .trip:last-child { border-bottom:none; }
   .status-badge { padding:2px 10px; border-radius:8px; font-size:12px; background:#eef0f2; }
@@ -176,6 +177,12 @@
           </div>
         </div>
       </div>
+    </div>
+
+    <div class="card" id="liveMapCard">
+      <b>🛰 Машина в реальном времени</b>
+      <div class="muted" style="margin-top:2px" id="liveMapHint">Позиция обновляется каждую секунду</div>
+      <div id="tripMap" class="trip-map" style="margin-top:8px"></div>
     </div>
 
     <div class="card" id="changeCard">
@@ -412,9 +419,20 @@ async function getGeo() {
     fromGeo = { lat: geo.lat, lon: geo.lon, address: 'Моё местоположение' };
     $('fromAddr').value = fromGeo.address;
     recalcEstimate();
-    if (map) renderMap();
+    startLiveGeo();
+    setGeo(geo.lat, geo.lon);
   } catch (e) {
-    $('fromAddr').value = 'Доступ к геолокации не выдан — введите адрес';
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition((p) => {
+        fromGeo = { lat: p.coords.latitude, lon: p.coords.longitude, address: 'Моё местоположение' };
+        $('fromAddr').value = fromGeo.address;
+        recalcEstimate();
+        startLiveGeo();
+        setGeo(p.coords.latitude, p.coords.longitude);
+      });
+    } else {
+      $('fromAddr').value = 'Доступ к геолокации не выдан — введите адрес';
+    }
   }
 }
 
@@ -525,7 +543,7 @@ show = function (name) {
     clearInterval(driverScreenTimer);
     driverScreenTimer = setInterval(() => {
       if (driverToken && !$('screen-driver').classList.contains('hidden')) loadDriverOrder();
-    }, 3000);
+    }, 1000);
   } else {
     clearInterval(driverScreenTimer);
   }
@@ -590,10 +608,12 @@ async function createOrder() {
   if (currentOrder.error) return alert(currentOrder.error);
   fromGeo = currentOrder.from; toGeo = currentOrder.to;
   ratingShown = false; selectedStars = 0;
+  resetCarMarkers();
   show('trip');
   renderTrip();
   if (map) renderMap();
-  pollTimer = setInterval(pollTrip, 2000);
+  pollTimer = setInterval(pollTrip, 1000);
+  startLiveGeo();
 }
 
 async function pollTrip() {
@@ -602,12 +622,16 @@ async function pollTrip() {
   currentOrder = await res.json();
   renderTrip();
   if (map && !$('screen-map').classList.contains('hidden')) renderMap();
-  if (currentOrder.status === 'done' || currentOrder.status === 'canceled') clearInterval(pollTimer);
+  updateTripMiniMap();
+  if (currentOrder.status === 'done' || currentOrder.status === 'canceled') { clearInterval(pollTimer); stopLiveGeo(); }
   if (currentOrder.status === 'canceled') setTimeout(() => { show('order'); loadHistory(); }, 1500);
 }
 
 function renderTrip() {
   const o = currentOrder;
+  const liveNow = !(o.status === 'done' || o.status === 'canceled');
+  $('liveMapCard').classList.toggle('hidden', !liveNow);
+  if (liveNow) { ensureTripMap(); setTimeout(() => { if (tripMap) tripMap.invalidateSize(); }, 60); }
   const labels = { search: 'Ищем водителя…', arrived: 'Водитель приехал!', driving: 'В пути…', done: 'Поездка завершена', canceled: 'Отменено' };
   $('tripStatus').textContent = o.status === 'driving'
     ? 'В пути… осталось ~' + Math.max(1, o.etaMin || 1) + ' мин · приедете в ' + fmtArrive(o.etaMin || 1)
@@ -779,6 +803,13 @@ async function loadHistory() {
 let map = null;
 let mapLayers = [];
 let routeCache = {};
+// живая геолокация: машина двигается между опросами, пассажир — по GPS
+const carAnimMain = { marker: null, shown: null, anim: null, t0: 0 };
+const carAnimTrip = { marker: null, shown: null, anim: null, t0: 0 };
+let lastPhase = '', lastTripPhase = '';
+let tripMap = null, tripMapLayers = [];
+let mePos = null, geoTimer = null, geoWatchId = null;
+let lastPickupRoute = null, lastPickupKey = '', lastPickupAt = 0;
 
 function ensureMap() {
   if (map) return;
@@ -870,6 +901,111 @@ async function fetchTripAlts(a, b) {
 // Инфо о последнем маршруте для подписей
 let legPickupInfo = null, legTripInfo = null;
 
+// Позиция машины из состояния заказа
+function carPos(o) {
+  return o ? (o.driverPos || (o.driver ? { lat: o.driver.lat, lon: o.driver.lon } : null)) : null;
+}
+
+// Плавное движение метки машины между опросами сервера (интерполяция 1 с)
+function animateCar(st, lat, lon, label) {
+  if (!st.marker) {
+    st.marker = L.marker([lat, lon], {
+      icon: L.divIcon({ html: '🚕', className: 'car-icon', iconSize: [28, 28] }),
+      zIndexOffset: 500,
+    }).bindTooltip(label || 'Водитель');
+    st.shown = { lat, lon };
+    return st.marker;
+  }
+  if (label) st.marker.setTooltipContent(label);
+  const fromPos = st.shown || { lat, lon };
+  if (st.anim) cancelAnimationFrame(st.anim);
+  st.shown = { lat, lon };
+  const la0 = fromPos.lat, lo0 = fromPos.lon;
+  const step = (t) => {
+    const k = Math.min(1, (t - st.t0) / 1000);
+    st.marker.setLatLng([la0 + (lat - la0) * k, lo0 + (lon - lo0) * k]);
+    if (k < 1) st.anim = requestAnimationFrame(step); else st.anim = null;
+  };
+  st.t0 = performance.now();
+  st.anim = requestAnimationFrame(step);
+  return st.marker;
+}
+
+function resetCarMarkers() {
+  [carAnimMain, carAnimTrip].forEach((st) => {
+    if (st.anim) cancelAnimationFrame(st.anim);
+    if (st.marker) { try { st.marker.remove(); } catch (e) {} }
+    st.marker = null; st.shown = null; st.anim = null; st.t0 = 0;
+  });
+  lastPhase = ''; lastTripPhase = '';
+  lastPickupRoute = null; lastPickupKey = ''; lastPickupAt = 0;
+}
+
+// Мини-карта на экране поездки
+function ensureTripMap() {
+  if (tripMap) { setTimeout(() => tripMap.invalidateSize(), 30); return; }
+  tripMap = L.map('tripMap', { zoomControl: false, attributionControl: false }).setView([58.8424, 57.5551], 14);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(tripMap);
+}
+
+// Обновление мини-карты: точки, линии, живая машина
+function updateTripMiniMap() {
+  if (!tripMap || !currentOrder) return;
+  const o = currentOrder;
+  tripMapLayers.forEach((l) => tripMap.removeLayer(l));
+  tripMapLayers = [];
+  const line = (coords, style) => { const p = L.polyline(coords, style).addTo(tripMap); tripMapLayers.push(p); };
+  const dot = (lat, lon, color, label) => {
+    const m = L.circleMarker([lat, lon], { radius: 7, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1 }).addTo(tripMap).bindTooltip(label || '');
+    tripMapLayers.push(m);
+  };
+  if (o.from) dot(o.from.lat, o.from.lon, '#ff7a00', 'Откуда');
+  if (o.to) dot(o.to.lat, o.to.lon, '#2e7d32', 'Куда');
+  if (mePos) dot(mePos.lat, mePos.lon, '#1976d2', 'Вы здесь');
+  if (o.from && o.to) line([[o.from.lat, o.from.lon], [o.to.lat, o.to.lon]], { color: '#ff7a00', weight: 4, opacity: .75 });
+  const dpos = carPos(o);
+  if (dpos && o.from && o.status !== 'driving') line([[dpos.lat, dpos.lon], [o.from.lat, o.from.lon]], { color: '#ffb26b', weight: 4, dashArray: '6 8' });
+  if (dpos) {
+    const m = animateCar(carAnimTrip, dpos.lat, dpos.lon, 'Водитель: ' + (o.driver ? o.driver.name : ''));
+    m.addTo(tripMap);
+    if (!tripMap.getBounds().contains(m.getLatLng())) tripMap.panTo(m.getLatLng(), { animate: true });
+  }
+  if (o.status !== lastTripPhase) {
+    lastTripPhase = o.status;
+    const pts2 = [];
+    if (o.from) pts2.push([o.from.lat, o.from.lon]);
+    if (o.to) pts2.push([o.to.lat, o.to.lon]);
+    if (dpos) pts2.push([dpos.lat, dpos.lon]);
+    if (pts2.length) tripMap.fitBounds(L.latLngBounds(pts2), { padding: [30, 30], maxZoom: 15 });
+  }
+}
+
+// Живая геолокация пассажира: VK-бридж или браузерный геолокатор
+function setGeo(lat, lon) {
+  mePos = { lat, lon };
+  if (map && !$('screen-map').classList.contains('hidden')) renderMap();
+  updateTripMiniMap();
+}
+
+function startLiveGeo() {
+  if (geoTimer) return;
+  if (typeof vkBridge !== 'undefined') {
+    geoTimer = setInterval(async () => {
+      try { const r = await vkBridge.send('VKWebAppGetGeodata'); setGeo(r.coords.lat, r.coords.long); } catch (e) {}
+    }, 15000);
+  } else if (navigator.geolocation) {
+    geoWatchId = navigator.geolocation.watchPosition((p) => setGeo(p.coords.latitude, p.coords.longitude));
+    geoTimer = true;
+  }
+}
+
+function stopLiveGeo() {
+  if (geoTimer) clearInterval(geoTimer);
+  geoTimer = null;
+  if (geoWatchId != null && navigator.geolocation) navigator.geolocation.clearWatch(geoWatchId);
+  geoWatchId = null;
+}
+
 async function renderMap() {
   ensureMap();
   clearMapLayers();
@@ -879,15 +1015,25 @@ async function renderMap() {
   if (!pts.length) pts.push({ lat: 58.8424, lon: 57.5551 }); // центр Губахи
 
   const drv = currentOrder && currentOrder.driver ? currentOrder.driver : null;
-  const dpos = currentOrder
-    ? (currentOrder.driverPos || (drv ? { lat: drv.lat, lon: drv.lon } : null))
-    : null;
-  if (dpos) addMarker(dpos.lat, dpos.lon, '#333', 'Водитель: ' + (drv ? drv.name : ''), '🚕');
+  const dpos = carPos(currentOrder);
+  if (dpos) {
+    animateCar(carAnimMain, dpos.lat, dpos.lon, 'Водитель: ' + (drv ? drv.name : '')).addTo(map);
+  } else if (carAnimMain.marker) {
+    map.removeLayer(carAnimMain.marker);
+  }
   if (fromGeo) addMarker(fromGeo.lat, fromGeo.lon, '#ff7a00', 'Откуда: ' + (fromGeo.address || 'текущее место'));
   if (toGeo) addMarker(toGeo.lat, toGeo.lon, '#2e7d32', 'Куда: ' + (toGeo.address || 'точка Б'));
+  if (mePos) addMarker(mePos.lat, mePos.lon, '#1976d2', 'Вы здесь');
 
     if (dpos && fromGeo && currentOrder.status !== 'driving') {
-    const leg = await fetchRoute(dpos, fromGeo);
+    const nowMs = Date.now();
+    const qKey = [dpos.lat.toFixed(4), dpos.lon.toFixed(4), fromGeo.lat.toFixed(5), fromGeo.lon.toFixed(5)].join(',');
+    let leg = (lastPickupKey === qKey) ? lastPickupRoute : null;
+    if (!leg && nowMs - lastPickupAt > 10000) {
+      lastPickupAt = nowMs; lastPickupKey = qKey;
+      leg = await fetchRoute(dpos, fromGeo);
+      lastPickupRoute = leg;
+    }
     const style = leg
       ? { color: '#ffb26b', weight: 4, opacity: .8, dashArray: '6 8' }
       : { color: '#ffb26b', weight: 4, dashArray: '6 8' };
@@ -918,9 +1064,16 @@ async function renderMap() {
     $('mapInfo').textContent = pts.length === 2 ? 'Маршрут выбран' : 'Выберите точки маршрута';
   }
 
-  const bounds = L.latLngBounds(pts.map((p) => [p.lat, p.lon]));
-  if (dpos) bounds.extend([dpos.lat, dpos.lon]);
-  map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
+  const phase = currentOrder ? currentOrder.status : '';
+  if (phase !== lastPhase) {
+    lastPhase = phase;
+    const bounds = L.latLngBounds(pts.map((p) => [p.lat, p.lon]));
+    if (dpos) bounds.extend([dpos.lat, dpos.lon]);
+    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
+  }
+  if (carAnimMain.marker && !map.getBounds().contains(carAnimMain.marker.getLatLng())) {
+    map.panTo(carAnimMain.marker.getLatLng(), { animate: true });
+  }
   setTimeout(() => map.invalidateSize(), 50);
 }
 
