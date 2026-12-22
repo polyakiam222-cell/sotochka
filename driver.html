@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Соточка · Водитель</title>
+<script src="https://unpkg.com/@vkontakte/vk-bridge/dist/browser.min.js"></script>
+<script src="config.js"></script>
+<style>
+  :root { --bg:#f2f4f7; --card:#ffffff; --accent:#ff7a00; --muted:#7b8494; }
+  * { box-sizing:border-box; font-family:-apple-system,system-ui,'Segoe UI',Roboto,sans-serif; }
+  body { margin:0; background:var(--bg); padding-bottom:76px; }
+  header { background:linear-gradient(120deg,#ff9a2e,#ff7a00); color:#fff; padding:14px 16px 18px; }
+  header h1 { margin:0; font-size:20px; }
+  header .sub { font-size:13px; opacity:.9; margin-top:2px; }
+  main { padding:12px; max-width:560px; margin:0 auto; }
+  .card { background:var(--card); border-radius:14px; padding:14px; margin-bottom:12px; box-shadow:0 1px 3px rgba(16,24,40,.06); }
+  .muted { color:var(--muted); font-size:13px; }
+  .row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .big { font-size:20px; font-weight:700; }
+  input { width:100%; padding:11px 12px; border:1px solid #dde1e8; border-radius:10px; font-size:15px; margin-top:8px; background:#fafbfc; }
+  button { border:none; border-radius:10px; padding:11px 16px; font-size:14px; font-weight:600; width:100%; cursor:pointer; margin-top:10px; }
+  .btn-primary { background:var(--accent); color:#fff; }
+  .btn-ghost { background:#f1f3f7; color:#333; }
+  .stat-row { display:flex; justify-content:space-between; padding:5px 0; font-size:14px; }
+  .status-badge { padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600; }
+  .status-badge.on { background:#e6f6ea; color:#2e7d32; }
+  .status-badge.off { background:#f3f4f6; color:#6b7280; }
+  .hidden { display:none !important; }
+  .hist-item { padding:8px 0; border-top:1px solid #f0f2f5; font-size:13px; }
+  .hist-item:first-of-type { border-top:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🚕 Соточка · Водитель</h1>
+  <div class="sub">Смена, заказы и заработок</div>
+</header>
+<main>
+  <!-- Регистрация / вход -->
+  <div class="card hidden" id="authCard">
+    <b>Стать водителем «Соточки»</b>
+    <div class="muted" style="margin-top:2px">Телефон и банк нужны для оплаты: пассажир переведёт вам деньги за поездку.</div>
+    <input id="rName" placeholder="Имя" maxlength="60">
+    <input id="rCar" placeholder="Марка авто, например Lada Granta" maxlength="60">
+    <input id="rPlate" placeholder="Гос. номер, например А123ВС | 59" maxlength="15">
+    <input id="rPhone" placeholder="Телефон для оплаты, например +7 900 000-00-00" maxlength="25" inputmode="tel">
+    <input id="rBank" placeholder="Банк для перевода (Сбербанк, Т-Банк, Альфа…)" maxlength="60">
+    <button class="btn-primary" id="regBtn">Зарегистрироваться</button>
+    <div class="muted" id="regMsg" style="margin-top:6px"></div>
+  </div>
+
+  <!-- Панель водителя -->
+  <div id="panel" class="hidden">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div><b id="pName">—</b><div class="muted" id="pCar">—</div></div>
+        <span class="status-badge" id="pStatus"></span>
+      </div>
+      <button class="btn-primary" id="onlineBtn"></button>
+    </div>
+
+    <div class="card">
+      <b>Текущий заказ</b>
+      <div id="orderBody" class="muted" style="margin-top:6px">—</div>
+    </div>
+
+    <div class="card">
+      <b>Заработок</b>
+      <div class="stat-row" style="margin-top:6px"><span>Сегодня</span><b id="earnToday">0 ₽</b></div>
+      <div class="stat-row"><span>Неделя (7 дней)</span><b id="earnWeek">0 ₽</b></div>
+      <div class="stat-row"><span>Месяц (30 дней)</span><b id="earnMonth">0 ₽</b></div>
+      <div class="stat-row"><span>Всего</span><b id="earnTotal">0 ₽</b></div>
+      <div class="muted" style="margin-top:4px">Поездок: сегодня <b id="trToday">0</b> · неделя <b id="trWeek">0</b> · месяц <b id="trMonth">0</b> · всего <b id="trTotal">0</b></div>
+    </div>
+
+    <div class="card">
+      <b>Телефон и банк для оплаты</b>
+      <input id="ePhone" placeholder="Телефон для оплаты" maxlength="25" inputmode="tel">
+      <input id="eBank" placeholder="Банк для перевода" maxlength="60">
+      <button class="btn-ghost" id="saveProfileBtn">Сохранить</button>
+      <div class="muted" id="saveMsg" style="margin-top:4px"></div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <b>История выполненных заказов</b>
+        <button class="btn-ghost" id="histBtn" style="width:auto;padding:8px 14px">Обновить</button>
+      </div>
+      <div id="historyBox" class="muted" style="margin-top:6px">Пока пусто</div>
+    </div>
+
+    <button class="btn-ghost" id="logoutBtn">Выйти из аккаунта водителя</button>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let me = null;
+let drvPhone = '', drvBank = '';
+let driverToken = localStorage.getItem('sotochka_driver_token') || '';
+let pollTimer = null;
+
+const HEADERS = () => ({ 'Content-Type': 'application/json', 'x-driver-token': driverToken });
+
+async function initVk() {
+  if (window.vkBridge && window.vkBridge.isEmbedded && window.vkBridge.isEmbedded()) {
+    try { await window.vkBridge.send('VKWebAppInit'); } catch (e) {}
+    try {
+      const u = await window.vkBridge.send('VKWebAppGetUserInfo');
+      me = { id: String(u.id), name: [u.first_name, u.last_name].filter(Boolean).join(' ') };
+    } catch (e) { me = null; }
+  } else {
+    // открыто не в VK — постоянный демо-профиль на этом устройстве
+    let id = localStorage.getItem('sotochka_driver_demo_id');
+    if (!id) { id = 'web-' + Math.random().toString(36).slice(2, 9); localStorage.setItem('sotochka_driver_demo_id', id); }
+    me = { id, name: 'Водитель (веб)' };
+  }
+}
+
+async function loadMe() {
+  try {
+    const res = await fetch(API_URL + '/api/driver/me', { headers: HEADERS() });
+    if (!res.ok) { driverToken = ''; localStorage.removeItem('sotochka_driver_token'); return false; }
+    const data = await res.json();
+    renderPanel(data.driver);
+    loadOrder();
+    loadStats();
+    loadHistory();
+    return true;
+  } catch (e) { return false; }
+}
+
+function renderPanel(d) {
+  $('authCard').classList.add('hidden');
+  $('panel').classList.remove('hidden');
+  $('pName').textContent = d.name;
+  $('pCar').textContent = d.car + ' · ' + d.plate + ' · ★ ' + d.rating;
+  const online = d.online;
+  $('pStatus').textContent = online ? 'на смене' : 'не на смене';
+  $('pStatus').className = 'status-badge ' + (online ? 'on' : 'off');
+  $('onlineBtn').textContent = online ? 'Выйти со смены' : 'Выйти на смену';
+  drvPhone = d.phone || '';
+  drvBank = d.bank || '';
+  if (d.phone) $('ePhone').value = d.phone;
+  if (d.bank) $('eBank').value = d.bank;
+}
+
+async function loadOrder() {
+  try {
+    const res = await fetch(API_URL + '/api/driver/active-order', { headers: HEADERS() });
+    const o = await res.json();
+    const body = $('orderBody');
+    if (!o) { body.innerHTML = 'Заказа нет — ожидайте на линии'; return; }
+    const st = { search: '⏳ Едете к пассажиру', arrived: '🚕 Вы на месте — пассажир подтвердит', driving: '🛣 В пути' }[o.status] || o.status;
+    body.innerHTML =
+      `<div class="row" style="justify-content:space-between"><b>${o.passengerName || 'Пассажир'}</b><span class="big">${o.price} ₽</span></div>` +
+      `<div class="row" style="margin-top:4px"><span class="muted">Маршрут</span><span style="text-align:right">${o.fromAddr || '—'} → ${o.toAddr || '—'}</span></div>` +
+      `<div class="row" style="margin-top:4px"><span class="muted">Статус</span><span>${st}</span></div>` +
+      `<div class="row" style="margin-top:4px"><span class="muted">Оплата</span><span>${o.paymentMethod === 'cash' ? '💵 наличные' : '🏦 перевод: банк «' + (drvBank || '—') + '», ' + (drvPhone || '—')}</span></div>` +
+      `<div class="row" style="margin-top:4px"><span class="muted">Вам за поездку</span><span>${o.driverEarnings || 0} ₽</span></div>` +
+      `<div class="muted" style="margin-top:4px">Заказ № ${o.id}</div>`;
+  } catch (e) { /* тихо */ }
+}
+
+async function loadStats() {
+  try {
+    const res = await fetch(API_URL + '/api/driver/stats', { headers: HEADERS() });
+    const s = await res.json();
+    $('earnToday').textContent = s.today.earn + ' ₽';
+    $('earnWeek').textContent = s.week.earn + ' ₽';
+    $('earnMonth').textContent = s.month.earn + ' ₽';
+    $('earnTotal').textContent = s.total.earn + ' ₽';
+    $('trToday').textContent = s.today.trips;
+    $('trWeek').textContent = s.week.trips;
+    $('trMonth').textContent = s.month.trips;
+    $('trTotal').textContent = s.total.trips;
+  } catch (e) { /* тихо */ }
+}
+
+async function loadHistory() {
+  try {
+    const res = await fetch(API_URL + '/api/driver/orders', { headers: HEADERS() });
+    const data = await res.json();
+    const list = data.orders || [];
+    if (!list.length) { $('historyBox').innerHTML = 'Пока пусто'; return; }
+    $('historyBox').innerHTML = list.slice(0, 40).map((o) => {
+      const dt = new Date(o.createdAt).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+      const done = o.status === 'done';
+      return `<div class="hist-item"><div class="row"><span><b>№ ${o.id}</b> · ${dt}</span><span style="color:${done ? '#2e7d32' : '#b45309'}">${done ? '✅ ' + o.price + ' ₽' : o.status}</span></div><div class="muted">${o.fromAddr || '—'} → ${o.toAddr || '—'}</div></div>`;
+    }).join('');
+  } catch (e) { $('historyBox').textContent = 'Сервер недоступен'; }
+}
+
+$('regBtn').addEventListener('click', async () => {
+  const body = {
+    vkId: me ? me.id : 'demo',
+    name: $('rName').value.trim(),
+    car: $('rCar').value.trim(),
+    plate: $('rPlate').value.trim(),
+    phone: $('rPhone').value.trim(),
+    bank: $('rBank').value.trim(),
+  };
+  if (!body.name || !body.car || !body.plate || !body.phone || !body.bank) {
+    $('regMsg').textContent = 'Заполните все поля'; return;
+  }
+  try {
+    const res = await fetch(API_URL + '/api/driver/register', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const p = await res.json();
+    if (res.status === 201) {
+      driverToken = p.token;
+      localStorage.setItem('sotochka_driver_token', driverToken);
+      loadMe();
+    } else if (res.status === 409) {
+      const r2 = await fetch(API_URL + '/api/driver/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vkId: body.vkId }) });
+      const l = await r2.json();
+      if (r2.ok) { driverToken = l.token; localStorage.setItem('sotochka_driver_token', driverToken); loadMe(); }
+      else $('regMsg').textContent = l.error || 'Ошибка входа';
+    } else {
+      $('regMsg').textContent = p.error || 'Не удалось зарегистрироваться';
+    }
+  } catch (e) { $('regMsg').textContent = 'Сервер недоступен'; }
+});
+
+$('onlineBtn').addEventListener('click', async () => {
+  if (!driverToken) return;
+  try {
+    const res = await fetch(API_URL + '/api/driver/me', { headers: HEADERS() });
+    const data = await res.json();
+    const res2 = await fetch(API_URL + '/api/driver/online', { method: 'POST', headers: HEADERS(), body: JSON.stringify({ online: !data.driver.online }) });
+    renderPanel((await res2.json()).driver);
+    loadOrder();
+  } catch (e) { alert('Сервер недоступен'); }
+});
+
+$('saveProfileBtn').addEventListener('click', async () => {
+  try {
+    const res = await fetch(API_URL + '/api/driver/profile', { method: 'POST', headers: HEADERS(), body: JSON.stringify({ phone: $('ePhone').value.trim(), bank: $('eBank').value.trim() }) });
+    if (res.ok) {
+      drvPhone = $('ePhone').value.trim();
+      drvBank = $('eBank').value.trim();
+      $('saveMsg').textContent = 'Сохранено ✓';
+      setTimeout(() => $('saveMsg').textContent = '', 2500);
+    }
+    else { const e2 = await res.json(); $('saveMsg').textContent = e2.error || 'Ошибка'; }
+  } catch (e) { $('saveMsg').textContent = 'Сервер недоступен'; }
+});
+
+$('histBtn').addEventListener('click', loadHistory);
+
+$('logoutBtn').addEventListener('click', () => {
+  if (!confirm('Выйти из аккаунта водителя на этом устройстве?')) return;
+  driverToken = '';
+  localStorage.removeItem('sotochka_driver_token');
+  location.reload();
+});
+
+(async () => {
+  await initVk();
+  if (driverToken) {
+    const ok = await loadMe();
+    if (ok) {
+      pollTimer = setInterval(() => { loadOrder(); }, 2000);
+      setInterval(() => { loadStats(); }, 15000);
+      return;
+    }
+  }
+  $('authCard').classList.remove('hidden');
+  // автозаполнение имени из VK
+  if (me && me.name) $('rName').value = me.name.split(' ')[0] || '';
+})();
+</script>
+</body>
+</html>

@@ -147,12 +147,8 @@
     </div>
 
     <div class="card">
-      <b>Способ оплаты</b>
-      <div class="row" style="margin-top:6px;gap:8px">
-        <button class="btn-ghost" id="payCashBtn" style="flex:1">Наличные 💵</button>
-        <button class="btn-ghost" id="payCardBtn" style="flex:1">Карта 💳</button>
-      </div>
-      <div class="muted" id="payHint" style="margin-top:4px"></div>
+      <b>Оплата</b>
+      <div class="muted" style="margin-top:4px">Наличными при встрече или переводом водителю после поездки — банк и номер покажем в поездке.</div>
     </div>
     <button class="btn-primary" id="orderBtn" disabled>Заказать</button>
     <button class="btn-ghost" id="geoBtn">Определить моё местоположение</button>
@@ -172,6 +168,7 @@
             <b id="dName">—</b>
             <div class="muted" id="dCar">—</div>
             <div class="muted">★ <span id="dRating">—</span> · <span id="dEta">—</span></div>
+            <div class="muted" id="dPayInfo"></div>
           </div>
         </div>
       </div>
@@ -260,12 +257,23 @@
         <div><b id="pName">Гость</b><div class="muted" id="pId">—</div></div>
       </div>
     </div>
-    <div class="card" id="payBlock">
-      <b>Способы оплаты</b>
-      <div id="payCard" style="margin-top:6px"><div class="muted">Загрузка…</div></div>
+    <div class="card">
+      <b>Моя статистика</b>
+      <div id="myStats" class="muted" style="margin-top:6px">Загрузка…</div>
     </div>
     <div class="card">
-      <div class="muted">Соточка · геокодер Губахи (справочник + OpenStreetMap) · маршрут через OSRM · оплата ЮKassa (демо без ключей).</div>
+      <div class="muted">Соточка · геокодер Губахи (справочник + OpenStreetMap) · маршрут через OSRM · оплата переводом водителю или наличными.</div>
+    </div>
+  </section>
+
+  <!-- Водители на линии -->
+  <section id="screen-drivers" class="hidden">
+    <div class="card">
+      <b>Водители на линии</b>
+      <div id="driversOnline" class="muted" style="margin-top:6px">Загрузка…</div>
+    </div>
+    <div class="card">
+      <div class="muted">Водительская часть переехала в отдельное приложение «Соточка · Водитель» (страница /driver.html).</div>
     </div>
   </section>
 
@@ -368,7 +376,7 @@
   <button data-screen="map">Карта</button>
   <button data-screen="history">История</button>
   <button data-screen="profile">Профиль</button>
-  <button data-screen="driver">Водитель</button>
+  <button data-screen="drivers">Водители</button>
   <button data-screen="admin">Админ</button>
 </nav>
 
@@ -570,37 +578,13 @@ show = function (name) {
 
 const _origShow = show;
 show = function (name) {
-  if (name === 'order') { loadBoundCard().then(() => setPayMethod(payMethod)); }
+  // способ оплаты фиксирован: перевод водителю или наличные при встрече
   _origShow(name);
 };
 
-// ---- Выбор способа оплаты ----
-let payMethod = 'cash';
-let boundCard = null;
+// ---- Оплата: наличные при встрече или перевод водителю ----
 
-async function loadBoundCard() {
-  try {
-    const res = await fetch(API_URL + '/api/payments/method/' + encodeURIComponent(me ? String(me.id) : 'demo'));
-    boundCard = await res.json();
-  } catch (e) { boundCard = null; }
-}
 
-function setPayMethod(m) {
-  payMethod = m;
-  $('payCashBtn').className = m === 'cash' ? 'btn-primary' : 'btn-ghost';
-  $('payCardBtn').className = m === 'card' ? 'btn-primary' : 'btn-ghost';
-  $('payCardBtn').textContent = boundCard && boundCard.last4
-    ? `Карта •• ${boundCard.last4} 💳`
-    : 'Карта (привязать) 💳';
-  $('payHint').textContent = m === 'cash'
-    ? 'Оплатите водителю при прибытии'
-    : (boundCard && boundCard.last4
-        ? `Списание с карты •• ${boundCard.last4} после поездки`
-        : 'Карта ещё не привязана — поездку можно оплатить позже');
-}
-
-$('payCashBtn').addEventListener('click', () => setPayMethod('cash'));
-$('payCardBtn').addEventListener('click', () => setPayMethod('card'));
 
 async function createOrder() {
   const f = await geocodeOrGeo('from');
@@ -615,7 +599,7 @@ async function createOrder() {
     fromAddr: $('fromAddr').value.trim(),
     toAddr: $('toAddr').value.trim(),
     tariff,
-    paymentMethod: payMethod,
+    paymentMethod: 'transfer',
     localHour: new Date().getHours(),
     roundTrip: !!$('roundTripChk').checked,
     stops: +$('stopsInput').value || 0,
@@ -676,11 +660,9 @@ function renderTrip() {
   if (showRating && !ratingShown) { ratingShown = true; renderStars(); }
   renderPayRow(o);
   renderChat();
-  if (o.paymentMethod === 'cash') {
-    $('tripPay').textContent = 'Наличные 💵';
-  } else {
-    $('tripPay').textContent = o.paid ? `Карта, оплачено ✓` : 'Карта 💳';
-  }
+  $('tripPay').textContent = o.paymentMethod === 'cash'
+    ? 'Наличные 💵'
+    : (o.paid ? 'Перевод, оплачен ✓' : 'Перевод водителю');
   const navParts = [];
   if (o.distanceKm != null) navParts.push(fmtDist(o.distanceKm));
   if (o.minutes) navParts.push('~' + o.minutes + ' мин');
@@ -695,6 +677,9 @@ function renderTrip() {
     $('dName').textContent = o.driver.name;
     $('dCar').textContent = o.driver.car + ' · ' + o.driver.plate;
     $('dRating').textContent = o.driver.rating;
+    $('dPayInfo').textContent = (['arrived', 'driving', 'done'].includes(o.status) && o.driver.phone)
+      ? 'Оплата: банк «' + o.driver.bank + '», ' + o.driver.phone + ' — ' + o.price + ' ₽'
+      : '';
     if (o.status === 'driving') {
       $('dEta').textContent = 'в пути: ' + fmtDist(o.distanceKm) + ' · приедете в ' + fmtArrive(o.etaMin || o.minutes);
     } else if (o.pickupDistanceKm != null) {
@@ -1355,7 +1340,7 @@ async function loadDriverOrder() {
     if (!o) {
       body.innerHTML = 'Заказа пока нет — ожидайте на линии';
     } else {
-      const pay = o.paymentMethod === 'cash' ? '💵 наличные (у пассажира)' : '💳 карта' + (o.paid ? ', оплачено ✓' : '');
+      const pay = o.paymentMethod === 'cash' ? '💵 наличные' : '🏦 перевод' + (o.paid ? ', оплачен ✓' : '');
       const st = { search: 'Поиск пассажира — едет к нему', arrived: 'Ожидает на месте', driving: 'В пути' }[o.status] || o.status;
       // варианты маршрута: водитель может выбрать, иначе — кратчайший (авто)
       let routesHtml = '';
@@ -1439,19 +1424,14 @@ function renderPayRow(o) {
   const row = $('payRow');
   row.classList.toggle('hidden', o.status !== 'done');
   if (o.status !== 'done') return;
-  if (o.paid) {
-    $('payText').textContent = 'Оплата';
-    $('payBadge').innerHTML = '<span style="color:#2e7d32;font-weight:600">✓ оплачено</span>';
-    $('payBtn').classList.add('hidden');
-  } else if (o.paymentMethod === 'cash') {
-    $('payText').textContent = 'Оплата наличными — передайте водителю ' + o.price + ' ₽';
-    $('payBadge').innerHTML = '<span class="muted">💵</span>';
-    $('payBtn').classList.add('hidden');
+  if (o.driver && o.driver.phone) {
+    $('payText').textContent = 'Перевод: банк «' + o.driver.bank + '», ' + o.driver.phone + ' — ' + o.price + ' ₽';
+    $('payBadge').innerHTML = '<span class="muted">🏦</span>';
   } else {
-    $('payText').textContent = 'Поездка не оплачена';
+    $('payText').textContent = 'Оплатите переводом или наличными';
     $('payBadge').innerHTML = '<span class="muted">' + o.price + ' ₽</span>';
-    $('payBtn').classList.remove('hidden');
   }
+  $('payBtn').classList.add('hidden');
 }
 
 $('payBtn').addEventListener('click', async () => {
@@ -1473,49 +1453,48 @@ $('payBtn').addEventListener('click', async () => {
   } catch (e) { alert('Сервер недоступен'); }
 });
 
-async function renderPayBlock() {
-  const box = $('payCard');
+async function loadMyStats() {
+  const box = $('myStats');
   const userId = me ? String(me.id) : '';
-  if (!userId) { box.innerHTML = '<div class="muted">Откройте приложение в VK или дождитесь профиля</div>'; return; }
+  if (!userId) { box.textContent = 'Откройте приложение в VK, чтобы видеть статистику'; return; }
   try {
-    const res = await fetch(`${API_URL}/api/payments/method/${encodeURIComponent(userId)}`);
-    const card = await res.json();
-    if (card && card.last4) {
-      box.innerHTML = `
-        <div class="stat-row"><span>${card.brand} •• ${card.last4}</span><span style="color:#2e7d32;font-weight:600">привязана</span></div>
-        <button class="btn-ghost" id="unbindBtn" style="margin-top:8px">Отвязать карту</button>`;
-      $('unbindBtn').addEventListener('click', async () => {
-        if (!confirm('Отвязать карту?')) return;
-        await fetch(`${API_URL}/api/payments/method/${encodeURIComponent(userId)}`, { method: 'DELETE' });
-        renderPayBlock();
-      });
-    } else {
-      box.innerHTML = `
-        <div class="muted">Демо-режим: укажите последние 4 цифры тестовой карты. Для реальных платежей добавьте ключи ЮKassa на сервере.</div>
-        <input id="cardLast4" class="admin-input" placeholder="Последние 4 цифры, например 4444" maxlength="4" inputmode="numeric">
-        <button class="btn-primary" id="bindBtn" style="margin-top:8px">Привязать карту</button>`;
-      $('bindBtn').addEventListener('click', async () => {
-        const last4 = ($('cardLast4').value || '').replace(/\D/g, '').slice(-4) || '4444';
-        const r2 = await fetch(`${API_URL}/api/payments/bind`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ userId, last4 }),
-        });
-        const p = await r2.json();
-        if (p.mock) { renderPayBlock(); }
-        else if (p.confirmationUrl) { location.href = p.confirmationUrl; }
-        else { alert(p.error || 'Не удалось привязать карту'); }
-      });
-    }
-  } catch (e) {
-    box.innerHTML = '<div class="muted">Сервер недоступен — оплата недоступна</div>';
-  }
+    const res = await fetch(`${API_URL}/api/users/${encodeURIComponent(userId)}/stats`);
+    const st = await res.json();
+    const fav = (st.favorites || []).map((f) =>
+      `<div class="stat-row" style="margin-top:4px"><span>📍 ${f.to}</span><b>${f.count} раз</b></div>`).join('');
+    box.innerHTML =
+      `<div class="stat-row"><span>Поездок завершено</span><b>${st.trips}</b></div>` +
+      `<div class="stat-row"><span>Потрачено</span><b>${st.spent} ₽</b></div>` +
+      (fav ? '<div style="margin-top:8px"><b>Частые заказы</b></div>' + fav : '<div class="muted" style="margin-top:6px">Частых направлений пока нет</div>');
+  } catch (e) { box.textContent = 'Сервер недоступен'; }
 }
 
-// обновлять блок оплаты при открытии профиля
+// обновлять статистику при открытии профиля
 const _showProfile = show;
 show = function (name) {
-  if (name === 'profile') renderPayBlock();
+  if (name === 'profile') loadMyStats();
   _showProfile(name);
+};
+
+// Водители на линии
+async function loadDriversOnline() {
+  const box = $('driversOnline');
+  try {
+    const res = await fetch(API_URL + '/api/drivers/online');
+    const list = await res.json();
+    if (!Array.isArray(list) || !list.length) {
+      box.innerHTML = 'Сейчас все не на смене — водители выходят на линию из приложения «Соточка · Водитель»';
+      return;
+    }
+    box.innerHTML = list.map((d) =>
+      `<div class="stat-row" style="margin-top:4px"><span><b>${d.name}</b> · ${d.car} · ${d.plate}</span><span>★ ${d.rating}</span></div>`).join('');
+  } catch (e) { box.textContent = 'Сервер недоступен'; }
+}
+
+const _showDrivers = show;
+show = function (name) {
+  if (name === 'drivers') loadDriversOnline();
+  _showDrivers(name);
 };
 
 // История поездок водителя

@@ -28,9 +28,9 @@ app.use(express.static(require('fs').existsSync(path.join(__dirname, '..', 'fron
 
 // ---------- Данные (mock) ----------
 const DRIVERS_BASE = [
-  { id: 'd1', name: 'Алексей', car: 'Lada Granta', plate: 'А123ВС | 59', rating: 4.9, lat: 58.8424, lon: 57.5551, online: true },
-  { id: 'd2', name: 'Марат', car: 'Kia Rio', plate: 'В456ЕК | 59', rating: 4.8, lat: 58.8370, lon: 57.5546, online: true },
-  { id: 'd3', name: 'Ольга', car: 'VW Polo', plate: 'С789МН | 59', rating: 4.95, lat: 58.8313, lon: 57.5587, online: true },
+  { id: 'd1', name: 'Алексей', car: 'Lada Granta', plate: 'А123ВС | 59', rating: 4.9, lat: 58.8424, lon: 57.5551, online: false },
+  { id: 'd2', name: 'Марат', car: 'Kia Rio', plate: 'В456ЕК | 59', rating: 4.8, lat: 58.8370, lon: 57.5546, online: false },
+  { id: 'd3', name: 'Ольга', car: 'VW Polo', plate: 'С789МН | 59', rating: 4.95, lat: 58.8313, lon: 57.5587, online: false },
 ];
 // Список водителей целиком живёт в хранилище (backend/data/drivers.json) — правится через админку
 const _savedDrivers = store.load('drivers', null);
@@ -54,29 +54,127 @@ const DRIVER_SHARE_PCT = 100;
 const driverEarnOf = (o) => (o.driverEarnings != null ? o.driverEarnings : Math.round(((o.price || 0) * DRIVER_SHARE_PCT) / 100));
 
 // Заказы и водители переживают перезапуск (backend/data/*.json)
+// ---------- Персистентность через GitHub ----------
+// Render перезапускает контейнер и стирает backend/data, поэтому без внешнего
+// хранилища водители и заказы пропадали при каждом рестарте. Если заданы
+// SOTOCHKA_GITHUB_TOKEN и SOTOCHKA_GITHUB_REPO — сервер хранит снапшот всех
+// данных в файле data/state.json репозитория (загрузка при старте, сохранение
+// раз в 15 секунд при изменениях).
+let stateDirty = false;
+
 const driversSnapshot = () => drivers.map((d) => ({
   id: d.id, name: d.name, car: d.car, plate: d.plate, lat: d.lat, lon: d.lon,
   rating: d.rating, ratingCount: d.ratingCount || 0,
   online: d.online !== false, vkId: d.vkId || null, token: d.token || null,
+  phone: d.phone || null, bank: d.bank || null,
   balance: d.balance || 0, paidOut: d.paidOut || 0, payoutCard: d.payoutCard || null,
 }));
-const saveDrivers = () => store.save('drivers', driversSnapshot());
+const saveDrivers = () => { store.save('drivers', driversSnapshot()); stateDirty = true; };
 
 const orders = new Map(store.load('orders', []).slice(-500).map((o) => [o.id, o]));
-const saveOrders = () => store.save('orders', [...orders.values()].slice(-500).map(({ simTimer, ...o }) => o));
+const saveOrders = () => { store.save('orders', [...orders.values()].slice(-500).map(({ simTimer, ...o }) => o)); stateDirty = true; };
 
 // Привязанные карты: { [userId]: { paymentMethodId, card: { brand, last4 } } }
 const users = store.load('users', {});
-const saveUsers = () => store.save('users', users);
+const saveUsers = () => { store.save('users', users); stateDirty = true; };
 
 const settings = store.load('settings', {});
-const saveSettings = () => store.save('settings', settings);
+const saveSettings = () => { store.save('settings', settings); stateDirty = true; };
 if (settings.yookassa) payments.configure(settings.yookassa);
 let orderSeq = 1;
 // продолжаем нумерацию заказов после перезапуска — иначе новый заказ перезапишет старый
 if (orders.size) {
   orderSeq = Math.max(...[...orders.keys()].map((k) => Number(k.slice(1)) || 0)) + 1;
 }
+
+const GH_TOKEN = String(process.env.SOTOCHKA_GITHUB_TOKEN || '');
+const GH_REPO = String(process.env.SOTOCHKA_GITHUB_REPO || '');
+const GH_FILE = String(process.env.SOTOCHKA_GITHUB_FILE || 'data/state.json');
+let ghSha = null;
+
+function ghHeaders() {
+  return {
+    Authorization: 'Bearer ' + GH_TOKEN,
+    Accept: 'application/vnd.github+json',
+    'User-Agent': 'sotochka-server',
+    'Content-Type': 'application/json',
+  };
+}
+
+async function ghGetState() {
+  const res = await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${GH_FILE}?ref=main`, { headers: ghHeaders() });
+  if (!res.ok) return null;
+  const meta = await res.json();
+  if (!meta.content) return null;
+  return { sha: meta.sha, data: JSON.parse(Buffer.from(meta.content, 'base64').toString('utf8')) };
+}
+
+async function ghPutState(attempt) {
+  if (attempt === undefined) attempt = 0;
+  settings.syncedAt = new Date().toISOString();
+  const payload = {
+    drivers: driversSnapshot(),
+    users,
+    settings,
+    orders: [...orders.values()].slice(-500).map(({ simTimer, ...o }) => o),
+    savedAt: settings.syncedAt,
+  };
+  const body = { message: 'sotochka: автосохранение данных', content: Buffer.from(JSON.stringify(payload)).toString('base64') };
+  if (ghSha) body.sha = ghSha;
+  const res = await fetch(`https://api.github.com/repos/${GH_REPO}/contents/${GH_FILE}`, {
+    method: 'PUT', headers: ghHeaders(), body: JSON.stringify(body),
+  });
+  if (res.ok) {
+    const j = await res.json();
+    ghSha = (j.content || {}).sha || ghSha;
+    stateDirty = false;
+    return true;
+  }
+  // файл изменился с последнего чтения — перечитали sha и попробовали ещё раз
+  if (res.status === 409 && attempt < 1) {
+    const g = await ghGetState();
+    ghSha = g ? g.sha : null;
+    return ghPutState(attempt + 1);
+  }
+  console.error('github sync: не удалось сохранить состояние —', res.status);
+  return false;
+}
+
+async function restoreFromGithub() {
+  if (!GH_TOKEN || !GH_REPO) return;
+  try {
+    const g = await ghGetState();
+    if (!g) { console.log('github sync: снапшота ещё нет — начнём новый'); return; }
+    const cloudSaved = new Date((g.data && g.data.savedAt) || 0).getTime();
+    const localSaved = new Date(settings.syncedAt || 0).getTime();
+    if (cloudSaved <= localSaved) { stateDirty = true; return; }
+    if (Array.isArray(g.data.drivers) && g.data.drivers.length) {
+      drivers.length = 0;
+      for (const d of g.data.drivers) drivers.push(d);
+    }
+    for (const k of Object.keys(g.data.users || {})) users[k] = g.data.users[k];
+    if (Array.isArray(g.data.orders)) {
+      orders.clear();
+      for (const o of g.data.orders) orders.set(o.id, o);
+    }
+    Object.assign(settings, g.data.settings || {});
+    if (settings.yookassa) payments.configure(settings.yookassa);
+    orderSeq = orders.size ? Math.max(...[...orders.keys()].map((k) => Number(k.slice(1)) || 0)) + 1 : 1;
+    store.save('drivers', driversSnapshot());
+    store.save('users', users);
+    store.save('orders', [...orders.values()].slice(-500).map(({ simTimer, ...o }) => o));
+    store.save('settings', settings);
+    console.log(`github sync: восстановлено из репозитория — ${drivers.length} водителей, ${orders.size} заказов`);
+  } catch (e) {
+    console.error('github sync: восстановление не удалось —', e.message);
+  }
+}
+
+// сохраняем данные в репозиторий раз в 15 секунд, если что-то менялось
+setInterval(() => {
+  if (!stateDirty || !GH_TOKEN || !GH_REPO) return;
+  ghPutState().catch((e) => console.error('github sync:', e.message));
+}, 15000);
 
 const EARTH_R = 6371;
 function distanceKm(a, b) {
@@ -352,7 +450,11 @@ function orderView(order) {
     destination: order.destination || null, prepayRequired: !!order.prepayRequired,
     priceBreakdown: order.priceBreakdown || null, cancelFee: order.cancelFee || null,
     distanceKm: order.distanceKm, minutes: order.minutes, price: order.price, priceType: order.priceType, hour: order.hour, paid: !!order.paid, paymentMethod: order.paymentMethod || 'card',
-    driver: order.driver,
+    driver: order.driver ? {
+      id: order.driver.id, name: order.driver.name, car: order.driver.car, plate: order.driver.plate,
+      rating: order.driver.rating, phone: order.driver.phone || null, bank: order.driver.bank || null,
+      lat: order.driver.lat, lon: order.driver.lon,
+    } : null,
     driverPos: order.driverPos || (order.driver ? { lat: order.driver.lat, lon: order.driver.lon } : null),
     etaMin: currentEta(order),
     queued: !!order.queued,
@@ -513,11 +615,8 @@ app.post('/api/orders', async (req, res) => {
   const stops = pricing.breakdown.stops;
   const waitingMin = pricing.breakdown.waitingMin;
 
-  // способ оплаты: 'card' или 'cash'; по умолчанию — привязанная карта, иначе наличные
-  let payMethod = String(req.body.paymentMethod || '');
-  if (payMethod !== 'card' && payMethod !== 'cash') {
-    payMethod = (users[userId] && users[userId].paymentMethodId) ? 'card' : 'cash';
-  }
+  // способ оплаты: наличные при встрече или перевод водителю (по телефону и банку)
+  const payMethod = String(req.body.paymentMethod || '').toLowerCase() === 'cash' ? 'cash' : 'transfer';
   const order = {
     id: 'S' + String(orderSeq++).padStart(5, '0'),
     status: 'search',
@@ -541,7 +640,12 @@ app.post('/api/orders', async (req, res) => {
     prepayRequired: pricing.prepayRequired,
     priceBreakdown: pricing.breakdown,
     routeMode: trip ? 'osrm' : 'heuristic',
-    driver: { ...driverBase, etaMin: Math.max(1, Math.round(pickup ? pickup.durationMin : 3)) },
+    driver: {
+      id: driverBase.id, name: driverBase.name, car: driverBase.car, plate: driverBase.plate,
+      rating: driverBase.rating, phone: driverBase.phone || null, bank: driverBase.bank || null,
+      lat: driverBase.lat, lon: driverBase.lon,
+      etaMin: Math.max(1, Math.round(pickup ? pickup.durationMin : 3)),
+    },
     pickupPath: pickup ? pickup.coords : [driverBase, fromPoint],
     pickupDistanceKm: +pickupRouteKm.toFixed(1),
     pickupDurationMin: pickupRouteMin,
@@ -754,15 +858,19 @@ app.post('/api/driver/register', (req, res) => {
   const name = String(b.name || '').trim().slice(0, 60);
   const car = String(b.car || '').trim().slice(0, 60);
   const plate = String(b.plate || '').trim().toUpperCase().slice(0, 15);
+  const phone = String(b.phone || '').trim().slice(0, 25);
+  const bank = String(b.bank || '').trim().slice(0, 60);
   if (!vkId) return res.status(400).json({ error: 'Нужен vkId' });
   if (!name || !car || !plate) return res.status(400).json({ error: 'Нужны имя, марка авто и гос. номер' });
+  if (!phone) return res.status(400).json({ error: 'Нужен номер телефона для оплаты' });
+  if (!bank) return res.status(400).json({ error: 'Нужен банк для перевода' });
   if (drivers.find((x) => String(x.vkId) === vkId)) {
     return res.status(409).json({ error: 'Этот VK уже зарегистрирован как водитель — войдите' });
   }
   const d = {
     id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
     vkId,
-    name, car, plate,
+    name, car, plate, phone, bank,
     rating: 5, ratingCount: 0,
     lat: GUBAKHA_CENTER.lat, lon: GUBAKHA_CENTER.lon,
     online: false,
@@ -789,7 +897,7 @@ app.get('/api/driver/me', driverAuth, (req, res) => {
   const today = new Date().toDateString();
   const todayOrders = mine.filter((o) => new Date(o.createdAt).toDateString() === today);
   res.json({
-    driver: driverPublic(d),
+    driver: Object.assign(driverPublic(d), { phone: d.phone || null, bank: d.bank || null }),
     stats: {
       tripsToday: todayOrders.length,
       earningsToday: todayOrders.reduce((s, o) => s + driverEarnOf(o), 0),
@@ -918,6 +1026,35 @@ app.get('/api/driver/history', driverAuth, (req, res) => {
       earnings: driverEarnOf(o), payoutStatus: o.payoutStatus || 'pending',
     }));
   res.json(list);
+});
+
+// Заработок водителя: сегодня / неделя / месяц / всего (время — по МСК)
+const MSK_OFFSET_MS = 3 * 3600 * 1000;
+const mskDayKey = (iso) => Math.floor((new Date(iso).getTime() + MSK_OFFSET_MS) / 86400000);
+
+app.get('/api/driver/stats', driverAuth, (req, res) => {
+  const now = Date.now();
+  const todayKey = mskDayKey(new Date(now).toISOString());
+  const mine = [...orders.values()].filter((o) => o.driver && o.driver.id === req.driver.id && o.status === 'done');
+  const sum = (arr) => arr.reduce((s, o) => s + driverEarnOf(o), 0);
+  const pack = (arr) => ({ earn: sum(arr), trips: arr.length });
+  const t = mine.filter((o) => mskDayKey(o.createdAt) === todayKey);
+  const w = mine.filter((o) => new Date(o.createdAt).getTime() >= now - 7 * 86400000);
+  const m = mine.filter((o) => new Date(o.createdAt).getTime() >= now - 30 * 86400000);
+  res.json({ today: pack(t), week: pack(w), month: pack(m), total: pack(mine) });
+});
+
+// Профиль водителя: обновить телефон и банк для оплаты
+app.post('/api/driver/profile', driverAuth, (req, res) => {
+  const b = req.body || {};
+  const phone = String(b.phone || '').trim().slice(0, 25);
+  const bank = String(b.bank || '').trim().slice(0, 60);
+  if (!phone) return res.status(400).json({ error: 'Нужен номер телефона для оплаты' });
+  if (!bank) return res.status(400).json({ error: 'Нужен банк для перевода' });
+  req.driver.phone = phone;
+  req.driver.bank = bank;
+  saveDrivers();
+  res.json({ driver: Object.assign(driverPublic(req.driver), { phone, bank }) });
 });
 
 // Карта для выплат (демо: бренд + последние 4 цифры)
@@ -1077,12 +1214,47 @@ app.put('/api/admin/drivers/:id', requireAdmin, (req, res) => {
   res.json(d);
 });
 
+// Удалить водителя может только админ (принудительно, даже если он в поездке)
 app.delete('/api/admin/drivers/:id', requireAdmin, (req, res) => {
   const i = drivers.findIndex((x) => x.id === req.params.id);
   if (i === -1) return res.status(404).json({ error: 'Водитель не найден' });
   const [removed] = drivers.splice(i, 1);
+  // заказы удалённого водителя отменяем — пассажир получит новый поиск
+  let canceled = 0;
+  for (const o of orders.values()) {
+    if (o.driver && o.driver.id === removed.id && ACTIVE_STATUSES.includes(o.status)) {
+      o.status = 'canceled';
+      o.history = (o.history || []).concat({ at: new Date().toISOString(), status: 'canceled', note: 'Водитель удалён администратором' });
+      canceled++;
+    }
+  }
   saveDrivers();
-  res.json({ ok: true, removed: removed.id });
+  saveOrders();
+  res.json({ ok: true, removed: removed.id, canceledOrders: canceled });
+});
+
+// Водители на линии (публично: имя, авто, номер, рейтинг — без контактов)
+app.get('/api/drivers/online', (req, res) => {
+  res.json(drivers
+    .filter((d) => d.online !== false)
+    .map((d) => ({ id: d.id, name: d.name, car: d.car, plate: d.plate, rating: d.rating })));
+});
+
+// Статистика пассажира: поездки, потрачено, любимые направления
+app.get('/api/users/:userId/stats', (req, res) => {
+  const uid = String(req.params.userId);
+  const done = [...orders.values()].filter((o) => o.userId === uid && o.status === 'done');
+  const counts = {};
+  for (const o of done) {
+    const k = String(o.toAddr || o.destination || '').trim();
+    if (!k) continue;
+    counts[k] = (counts[k] || 0) + 1;
+  }
+  res.json({
+    trips: done.length,
+    spent: done.reduce((s, o) => s + (o.price || 0), 0),
+    favorites: Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([to, count]) => ({ to, count })),
+  });
 });
 
 app.get('/api/users/:userId/orders', (req, res) => {
@@ -1158,18 +1330,24 @@ app.get('/api/admin/stats', requireAdmin, (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log('Соточка API: http://localhost:' + PORT);
-  // доразгон зависших заказов (после падения или перезагрузки сервера)
-  let resumed = 0;
-  for (const o of orders.values()) {
-    if (['search', 'arrived', 'driving'].includes(o.status)) {
-      resumeSimulation(o);
-      resumed += 1;
+
+(async () => {
+  await restoreFromGithub();
+  app.listen(PORT, () => {
+    console.log('Соточка API: http://localhost:' + PORT);
+    if (GH_TOKEN && GH_REPO) console.log('github sync: данные хранятся в репозитории ' + GH_REPO + ' (' + GH_FILE + ')');
+    else console.log('github sync: не настроен — данные живут до перезапуска (задайте SOTOCHKA_GITHUB_TOKEN и SOTOCHKA_GITHUB_REPO)');
+    // доразгон зависших заказов (после падения или перезагрузки сервера)
+    let resumed = 0;
+    for (const o of orders.values()) {
+      if (['search', 'arrived', 'driving'].includes(o.status)) {
+        resumeSimulation(o);
+        resumed += 1;
+      }
     }
-  }
-  if (resumed) console.log('Доразгон: возобновлено активных заказов:', resumed);
-});
+    if (resumed) console.log('Доразгон: возобновлено активных заказов:', resumed);
+  });
+})();
 
 module.exports = { app, orders, drivers, resumeSimulation };
 
@@ -1178,6 +1356,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {
     store.flush('orders', [...orders.values()].slice(-500).map(({ simTimer, ...o }) => o));
     store.flush('drivers', driversSnapshot());
-    process.exit(0);
+    if (stateDirty && GH_TOKEN && GH_REPO) ghPutState().catch(() => {});
+    setTimeout(() => process.exit(0), 800);
   });
 }
