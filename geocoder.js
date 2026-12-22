@@ -8,7 +8,22 @@
  */
 const CITY_CENTER = { name: 'Губаха', lat: 58.842407, lon: 57.555058 };
 
-const VIEWBOX = '57.30,58.96,57.85,58.72'; // left, top, right, bottom
+const VIEWBOX = '57.30,58.96,57.85,58.72';       // рамка Губахи (по умолчанию)
+const KRAI_VIEWBOX = '55.6,61.1,60.9,51.1';       // рамка всего Пермского края
+
+// города и посёлки края: если в запросе упомянут один из них — ищем по всему краю
+const KRAI_CITIES = [
+  'кизел', 'александровск', 'всеволодо-вильва', 'яйва', 'губаха', 'гремячинск', 'усьва',
+  'чусовой', 'лысьва', 'кунгур', 'пермь', 'березники', 'соликамск', 'горнозаводск',
+  'добрянка', 'половинка', 'коспаш', 'шумихинский', 'нагорнский', 'узкой', 'губаха-4',
+];
+
+function detectKraiCity(q) {
+  for (const c of KRAI_CITIES) {
+    if (q.includes(c)) return c;
+  }
+  return null;
+}
 
 const PLACES = [
   { title: 'Автостанция Губаха', address: 'проспект Ленина, 54', lat: 58.8313289, lon: 57.5587044, keys: ['автостанция', 'автовокзал', 'автобус', 'вокзал'] },
@@ -27,7 +42,7 @@ const PLACES = [
   { title: 'Улица Мира (Углеуральский)', address: 'посёлок Северный, Углеуральский', lat: 58.9229540, lon: 57.5747762, keys: ['мира', 'северный', 'углеуральский'] },
   { title: 'Центр Губахи', address: 'Губаха', lat: CITY_CENTER.lat, lon: CITY_CENTER.lon, keys: ['центр города', 'центр'] },
   // --- направления прайса за пределами города (цена берётся из прайса, координаты — для расчёта расстояния) ---
-  { title: 'Кизел', address: 'Губахинский округ', lat: 59.4124, lon: 57.8822, keys: ['кизел'] },
+  { title: 'Кизел', address: 'Кизеловский округ', lat: 59.0493, lon: 57.6535, keys: ['кизел'] },
   { title: 'Александровск', address: 'Пермский край', lat: 59.1618, lon: 57.5856, keys: ['александровск'] },
   { title: 'Гремячинск', address: 'Пермский край', lat: 58.2383, lon: 57.6873, keys: ['гремячинск'] },
   { title: 'Чусовой', address: 'Пермский край', lat: 58.3133, lon: 57.8191, keys: ['чусовой', 'городки'] },
@@ -41,6 +56,8 @@ const PLACES = [
   { title: 'Яйва', address: 'Пермский край', lat: 59.4937, lon: 57.2717, keys: ['яйва'] },
   { title: 'Шумихинский', address: 'Губахинский округ', lat: 58.9077, lon: 57.4185, keys: ['шумихинский', 'шумиха'] },
   { title: 'Углеуральский (Северный)', address: 'Губахинский округ', lat: 58.9229, lon: 57.5747, keys: ['углеуральский', 'северный'] },
+  { title: 'Центральный Коспаш', address: 'Кизеловский округ', lat: 59.0463, lon: 57.7720, keys: ['центральный коспаш', 'коспаш'] },
+  { title: 'Коспаш', address: 'Кизеловский округ', lat: 59.1313, lon: 57.7858, keys: ['коспаш'] },
   { title: 'Нагорнский', address: 'Губахинский округ', lat: 58.8736, lon: 57.4999, keys: ['нагорнский'] },
   { title: 'Усьва', address: 'Гремячинский округ', lat: 58.3212, lon: 57.5741, keys: ['усьва'] },
   { title: 'Улица Северная', address: 'Новая Губаха', lat: 58.8367344, lon: 57.5658480, keys: ['северная'] },
@@ -78,7 +95,7 @@ function normalize(text) {
     .replace(/ё/g, 'е')
     .replace(/пр-?т\b/g, 'проспект')
     .replace(/\bпр\.?\b/g, 'проспект')
-    .replace(/ул\.?/g, 'улица')
+    .replace(/\bул\.?\b/g, 'улица')
     .replace(/,/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -110,22 +127,66 @@ function searchLocal(query) {
 async function searchExternal(query) {
   const q = String(query || '').trim();
   if (!q) return [];
+  const nq = normalize(q);
+
+  // упомянут город края — ищем по всему краю, город ставим первым словом
+  // (Nominatim лучше распознаёт запросы вида «Кизел, улица Ленина»)
+  const city = detectKraiCity(nq);
+  let qExt, viewbox;
+  if (city) {
+    const idx = nq.indexOf(city);
+    if (idx === 0) {
+      // город уже первым словом (или это часть названия, как «Кизел-Городская») — не переставляем
+      qExt = q + ', Пермский край';
+    } else {
+      const rest = (nq.slice(0, idx).trim() + ' ' + nq.slice(idx + city.length).trim()).replace(/\s+/g, ' ').trim();
+      qExt = (city + (rest ? ', ' + rest : '') + ', Пермский край').trim();
+    }
+    viewbox = KRAI_VIEWBOX;
+  } else {
+    qExt = q + ', Губаха, Пермский край';
+    viewbox = VIEWBOX;
+  }
+
   const url = `https://nominatim.openstreetmap.org/search?` +
-    `q=${encodeURIComponent(q + ', Губаха, Пермский край')}` +
-    `&format=json&limit=5&viewbox=${VIEWBOX}&bounded=1&addressdetails=1`;
-  const res = await fetch(url, {
-    headers: { 'User-Agent': 'SotochkaPrototype/0.3 (mini app taxi)' },
-    signal: AbortSignal.timeout(6000),
-  });
-  if (!res.ok) return [];
-  const list = await res.json();
-  return list.map((r) => ({
-    title: r.name || (r.display_name || '').split(',')[0],
-    address: r.display_name,
-    lat: +r.lat, lon: +r.lon,
-    source: 'OpenStreetMap (Nominatim)',
-    score: 1,
-  }));
+    `q=${encodeURIComponent(qExt)}&format=json&limit=5&viewbox=${viewbox}&bounded=1&addressdetails=1`;
+  const fetchOnce = async () => {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'SotochkaPrototype/0.3 (mini app taxi)' },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return [];
+    const list = await res.json();
+    return list.map((r) => ({
+      title: r.name || (r.display_name || '').split(',')[0],
+      address: r.display_name,
+      lat: +r.lat, lon: +r.lon,
+      source: 'OpenStreetMap (Nominatim)',
+      score: 1,
+    }));
+  };
+  let out = await fetchOnce();
+  if (!out.length) {
+    await new Promise((r) => setTimeout(r, 1200));
+    out = await fetchOnce();
+  }
+  return out;
+}
+
+// «58.01, 56.23» или «58.01 56.23» — точка по координатам (любое место края)
+function searchCoordinates(query) {
+  const m = String(query || '').trim().match(/^(\d{1,2}[.,]\d{4,6})[\s,;]+(\d{1,3}[.,]\d{4,6})$/);
+  if (!m) return [];
+  const lat = parseFloat(m[1].replace(',', '.'));
+  const lon = parseFloat(m[2].replace(',', '.'));
+  if (!(lat >= 50 && lat <= 62) || !(lon >= 54 && lon <= 62)) return [];
+  return [{
+    title: 'Точка на карте',
+    address: `${m[1]}${','} ${m[2]} · Пермский край`,
+    lat, lon,
+    source: 'координаты',
+    score: 5,
+  }];
 }
 
 function distanceKm(a, b) {
@@ -142,6 +203,8 @@ async function search(query) {
   const cached = cache.get(q);
   if (cached && Date.now() - cached.ts < TTL) return cached.results;
 
+  const coords = searchCoordinates(query);
+  if (coords.length) return coords;
   const local = searchLocal(query);
   let external = [];
   try {
@@ -153,7 +216,11 @@ async function search(query) {
   for (const e of external) {
     if (!merged.some((l) => distanceKm(l, e) < 0.15)) merged.push(e);
   }
-  const results = merged.slice(0, 8);
+  let results = merged.slice(0, 8);
+  if (!results.length) {
+    // пользователь написал и улицу, и город — даже если улицы нет в OSM, покажем город
+    results = searchLocal(query.split(/\s+/)[0]);
+  }
   cache.set(q, { ts: Date.now(), results });
   return results;
 }

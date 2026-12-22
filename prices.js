@@ -121,11 +121,14 @@ function findDestination(addr) {
  * Итоговая цена: прайс направления -> город -> тарифный расчёт.
  * Справка: roundTrip (с обратом), stops (заезды), waitingMin (ожидание).
  */
-function computePrice({ toAddr, km, hour, roundTrip, stops, waitingMin, tariff }) {
+function computePrice({ toAddr, fromAddr, km, hour, roundTrip, stops, waitingMin, tariff }) {
   const night = hour >= 22 || hour < 6;
   const stopsN = Math.max(0, Math.min(5, Math.floor(Number(stops) || 0)));
   const waitN = Math.max(0, Math.min(120, Math.floor(Number(waitingMin) || 0)));
-  const dest = findDestination(toAddr);
+  // направление по прайсу: сначала «куда», а для дальних поездок — и «откуда»
+  // (поездка Кизел → Губаха стоит столько же, сколько Губаха → Кизел)
+  let dest = findDestination(toAddr);
+  if (!dest && km > 10 && fromAddr) dest = findDestination(fromAddr);
 
   let base, priceType, destination = null, prepayRequired = false;
   if (dest) {

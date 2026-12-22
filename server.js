@@ -512,6 +512,7 @@ app.get('/api/estimate', async (req, res) => {
 
   const est = prices.computePrice({
     toAddr: toAddr || (to && to.address) || '',
+    fromAddr: fromAddr || (from && from.address) || '',
     km, hour,
     roundTrip: req.query.roundTrip === '1' || req.query.roundTrip === 'true',
     stops: req.query.stops,
@@ -603,6 +604,7 @@ app.post('/api/orders', async (req, res) => {
 
   const pricing = prices.computePrice({
     toAddr: toAddr || (to && to.address) || (toPoint && toPoint.address) || '',
+    fromAddr: fromAddr || (from && from.address) || (fromPoint && fromPoint.address) || '',
     km, hour,
     roundTrip: req.body.roundTrip,
     stops: req.body.stops,
@@ -963,6 +965,7 @@ app.post('/api/orders/:id/destination', async (req, res) => {
   const tEntry = Object.values(TARIFFS).find((x) => x.title === order.tariff) || TARIFFS.economy;
   const pricing = prices.computePrice({
     toAddr, km: list[0].distanceKm, hour: order.hour,
+    fromAddr: order.fromAddr || (order.from && order.from.address) || '',
     roundTrip: order.roundTrip, stops: order.stops, waitingMin: order.waitingMin,
     tariff: tEntry,
   });
